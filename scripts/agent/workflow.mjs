@@ -46,9 +46,12 @@ export function digestFiles(directory, names) {
   return hash.digest('hex')
 }
 
+/** Files in `git ls-files -z` output. Git lists a nested repository as one `dir/` entry; it is not a file of this project. */
+export const listedFiles = output => output.split('\0').filter(name => name && !name.endsWith('/'))
+const projectFiles = () => listedFiles(git('ls-files', '-z', '--cached', '--others', '--exclude-standard'))
+
 function sourceDigest() {
-  const names = git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0').filter(Boolean)
-  return digestFiles(root, names.filter(name => !name.startsWith('docs/testing/releases/')))
+  return digestFiles(root, projectFiles().filter(name => !name.startsWith('docs/testing/releases/')))
 }
 
 function buildDigest() {
@@ -67,8 +70,7 @@ export function copyFiles(names, version) {
 }
 
 function copyDigest(version) {
-  const names = git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0').filter(Boolean)
-  return digestFiles(root, copyFiles(names, version))
+  return digestFiles(root, copyFiles(projectFiles(), version))
 }
 
 /**
@@ -112,7 +114,7 @@ function sync(log, targets = 'web') {
   const output = openSync(log, 'w')
   try {
     const result = spawnSync('powershell.exe', ['-NoProfile', '-File', join(root, 'scripts/agent/sync-environments.ps1'), '-Targets', targets], {
-      cwd: root, windowsHide: true, stdio: ['ignore', output, output], timeout: 120000,
+      cwd: root, windowsHide: true, stdio: ['ignore', output, output], timeout: 240000,
     })
     if (result.error || result.status !== 0) throw new Error(`Environment sync failed; see ${relative(root, log)}`)
   } finally { closeSync(output) }

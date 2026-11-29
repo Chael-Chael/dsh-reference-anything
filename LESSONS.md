@@ -1,5 +1,15 @@
 # 项目复盘账本
 
+## L-057：门禁脚本要容忍嵌套仓库与慢启动
+
+- 状态：观察中。
+- 规则：用 `git ls-files` 取文件清单时跳过以 `/` 结尾的条目（嵌套仓库）；等待服务就绪用截止时间，并按 build 后冷启动的实测时长设定。
+- 原因：`.claude/skills/kubai-icons/` 是嵌套 git 仓库，`readFileSync` 读到目录报 EISDIR，`agent:verify` 一直没跑起来；修好后 Web 冷启动约 1 分钟才应答，原等待约 30 s，sync 误报失败（2026-11-14 已出现过一次）。
+- 证据：`scripts/agent/workflow.mjs` 的 `listedFiles`、`tests/agent-workflow.spec.mjs`；`.codex-tmp/agent-workflow/verify-1795943698236/`。
+- 观察日期：2026-11-14、2026-11-29，Seen 2。
+- 验证：`npm run agent:verify -- all` 通过，Web 与 Desktop 均刷新。
+- 晋升：未达到三个独立日期。
+
 ## L-056：拆分 Remote 与切换插件行要按宿主真实契约验收
 
 - 状态：观察中。

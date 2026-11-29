@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { assertRelease, copyFiles, digestFiles, reusableCheck } from '../scripts/agent/workflow.mjs'
+import { assertRelease, copyFiles, digestFiles, listedFiles, reusableCheck } from '../scripts/agent/workflow.mjs'
 
 const REQUIRED = ['browser', 'desktop', 'packageContents', 'cleanInstall', 'changeReview', 'readme', 'releaseNotes', 'demos']
 const CONDITIONAL = ['upgrade', 'redGreen', 'breakCheck', 'ci']
@@ -19,6 +19,12 @@ function fixture() {
   }
   return { current, record }
 }
+
+describe('project file listing', () => {
+  it('skips the dir/ entry git prints for a nested repository', () => {
+    expect(listedFiles('src/a.ts\0.claude/skills/kubai-icons/\0README.md\0')).toEqual(['src/a.ts', 'README.md'])
+  })
+})
 
 describe('release evidence gate', () => {
   it('accepts completed checks but rejects changes to code, build, HEAD, version or package', () => {

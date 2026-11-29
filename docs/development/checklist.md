@@ -29,7 +29,7 @@
 ## 1. 进行中的开发
 
 - [~] **@ 查询提速**（2026-11-15）→ [方案](../ideas/instant-reference-query.md)
-  - [x] P0 计时与速赢（未提交）：check 通过；测试 Web 实测本地 Agent 停顿后查询 1961 → 14 ms；冷启动 9–15 s 未解决；`agent:verify` 因 `.claude/skills/kubai-icons/` EISDIR BLOCKED → [任务记录](tasks/instant-reference-query-p0.md)
+  - [x] P0 计时与速赢（未提交）：check 通过；测试 Web 实测本地 Agent 停顿后查询 1961 → 14 ms；冷启动 9–15 s 未解决；`agent:verify` 当时因 EISDIR BLOCKED（2026-11-29 已修复并 PASS） → [任务记录](tasks/instant-reference-query-p0.md)
   - [x] P1 本地 Agent 目录、预热与列表缓存（未提交）：check 通过；根因为 Codex 1358 个 .zst 无探测缓存（23.5 s）；测试 Web 重启后首次 `@` 本地 Agent 9–15 s → 349 ms，逐字 65–92 ms；Desktop 未手动验收 → [任务记录](tasks/instant-reference-query-p1.md)
   - [x] P2 第三方复用与网页会话目录（未提交）：check 通过（77 文件 / 1270 项）；第三方分组改为一行 `defineReferenceGroup`，示例删掉自带 Remote；测试 Web 网页会话逐字 55–102 ms、不再请求宿主；第三方分组 2026-11-18 测试 Web 端到端 PASS；Desktop 按用户要求不做 → [任务记录](tasks/instant-reference-query-p2.md)
 
@@ -61,8 +61,8 @@
   - [ ] Desktop 实测
 
 - [~] **统一引用工具与附件读取**：只保留 `reference_list/read/search/attachment`，删除旧四个工具；云盘与第三方来源迁 ref + revision。→ [任务](tasks/reference-attachment-unify.md)
-  - [ ] 实现完成 → `agent:verify`（2026-11-13 FAIL：typecheck 5 处，`tests/local-agent-source.spec.ts` 用已删的 `resolveReadReference`，`tests/tool.spec.ts` 用已删的 Config 字段 `listLimit/maxOutputBytes/readTurns`；日志 `.codex-tmp/check-20261113.log`）
-  - [ ] `agent:verify` 脚本自身报 `EISDIR` 未跑检查，需修
+  - [x] 实现完成 → `agent:verify`（2026-11-29 **PASS**，基于 0f8b160 + 本次脚本修复：typecheck 通过，vitest 1269 passed / 7 skipped，build 成功，Web 与 Desktop 已刷新；日志 `.codex-tmp/agent-workflow/verify-1795943698236/`。2026-11-13 的 typecheck 5 处错误此前已修掉）
+  - [x] `agent:verify` 脚本修复（2026-11-29）：① 嵌套仓库 `.claude/skills/kubai-icons/` 被 `git ls-files` 列成 `dir/` 导致 EISDIR，`scripts/agent/workflow.mjs` 的 `listedFiles` 跳过该条目，回归测试在 `tests/agent-workflow.spec.mjs`；② Web 冷启动约 1 分钟才就绪，`sync-environments.ps1` 的等待改为 150 s 截止时间，外层超时改为 240 s
   - [ ] Web 验收（agent-browser-test）
   - [ ] 50 MiB 附件经 OpenCLI 浏览器通道实测
   - [ ] 关闭来源 / 账号切换 / revision 变化后读取失败并给原因

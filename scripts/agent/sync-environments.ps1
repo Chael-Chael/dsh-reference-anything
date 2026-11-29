@@ -78,7 +78,9 @@ if ($doDesktop) {
 }
 if ($doWeb) {
     $ready = $false
-    for ($attempt = 0; $attempt -lt 45; $attempt++) {
+    # A cold start after a build can take about a minute before the port answers.
+    $deadline = (Get-Date).AddSeconds(150)
+    while ((Get-Date) -lt $deadline) {
         $web.Refresh()
         if ($web.HasExited) { throw "Web exited: inspect $stderr" }
         try {
