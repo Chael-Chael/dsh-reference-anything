@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { z } from 'zod'
 import { AgentScanCache } from '../../agent-scan-cache.ts'
@@ -13,8 +13,9 @@ import { REMOTE_SERVICE_KEYS } from '../../contract.ts'
 import { localConversationRoots } from '../../local-conversation-reader.ts'
 import { ALL_LOCAL_AGENTS, LOCAL_AGENT_LABEL, type LocalAgent } from '../../wire.ts'
 import { inWorkspace } from './path.ts'
+import { hostQueryPhases, timeHostQuery } from '../../query-timing.ts'
 import { expandRoot } from './registry.ts'
-import type {} from './index.ts'
+import type { LocalAgentService } from './index.ts'
 
 const importedItemSchema = z.object({
   status: z.string(), sessionId: z.string().min(1).optional(),
@@ -37,6 +38,36 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** Transcripts whose availability is checked concurrently per step. */
+const AVAILABILITY_BATCH = 8
+/** Rows one catalog may carry; past this the menu falls back to Host search. */
+export const AGENT_CATALOG_MAX = 2000
+/** Import-only selections remembered per Remote; above the catalog cap so a listed row stays pickable. */
+const SCANNED_TARGETS_MAX = 5000
+
+/**
+ * The lowercased text a query is matched against: title, project and transcript
+ * path, joined by a separator no single-token query can span. The `@` menu
+ * applies the same substring test to it locally.
+ */
+export function agentMatchText(row: { title?: string | null; project?: string | null; sourcePath?: string | null }): string {
+  return [row.title, row.project, row.sourcePath].filter(Boolean).join('\n').toLowerCase()
+}
+
+/** Scan requests for the enabled agents: deployment roots, defaults and custom directories. */
+function scanRequests(agents: LocalAgentService): Array<{ format: string; path?: string }> {
+  const settings = agents.preferences.get()
+  const requests: Array<{ format: string; path?: string }> = agents.discoveryPolicy().roots.map(root => ({ format: scanFormat(root.kind), path: root.path }))
+  for (const kind of ALL_LOCAL_AGENTS) {
+    if (!settings.enabledAgents.includes(kind)) continue
+    const format = scanFormat(kind)
+    requests.push({ format })
+    const custom = expandRoot(settings.agentDirectories[kind] ?? '', homedir())
+    if (custom) requests.push({ format, path: custom })
+  }
+  return requests
+}
+
 export class LocalAgentRemote extends TypertRemoteService {
   constructor(ctx: Context) { super(ctx, REMOTE_SERVICE_KEYS.localAgent) }
   async chatImportStatus() { return chatImportCompatibility(this.ctx) }
@@ -44,12 +75,13 @@ export class LocalAgentRemote extends TypertRemoteService {
     await upgradeChatImport(this.ctx, signal)
     return this.chatImportStatus()
   }
-  private readonly agentScans = new AgentScanCache()
+  // Import status only decorates rows: answer from the last snapshot and refresh behind it.
+  private readonly agentScans = new AgentScanCache(2_000, true)
   private readonly scannedTargets = new Map<string, { owner: string; policy: string; format: string; path: string; sessionIds: string[] }>()
 
   async agentResume(_agent: Agent, input: { id: string }, signal: AbortSignal): Promise<string> {
     signal.throwIfAborted()
-    this.assertScannedSelection(_agent, input.id)
+    await this.ensureScannedSelection(_agent, input.id, signal)
     const importer = this.ctx.get('chatImport')
     if (typeof importer?.resumeSummary !== 'function') throw new Error('Chat Import API unavailable. Open Reference Anything settings → Local Agent conversations to check compatibility and upgrade, then restart DSH.')
     const agents = this.ctx.get('referenceLocalAgents')
@@ -67,9 +99,9 @@ export class LocalAgentRemote extends TypertRemoteService {
     if (typeof importer?.importPath !== 'function') throw new Error('Chat Import API unavailable. Open Reference Anything settings → Local Agent conversations to check compatibility and upgrade, then restart DSH.')
     const agents = this.ctx.get('referenceLocalAgents')
     if (!agents) throw new Error('Local agent conversations are unavailable.')
+    await this.ensureScannedSelection(_agent, input.id, signal)
     const scanned = input.id.startsWith('scan:') || input.id.includes(':chat-import:')
       ? this.scannedTargets.get(`${_agent.session.header.id}:${input.id}`) : undefined
-    this.assertScannedSelection(_agent, input.id)
     const target = scanned ? { format: scanned.format, path: scanned.path, sessionIds: scanned.sessionIds } : await agents.importTarget(input.id)
     signal.throwIfAborted()
     const result = await importer.importPath(target, signal)
@@ -92,23 +124,53 @@ export class LocalAgentRemote extends TypertRemoteService {
    * scoping takes the session's own cwd, so a Web server serving projects from
    * anywhere still scopes to the project the user is in.
    */
-  async agentSearch(agent: Agent, input: { query: string; limit: number; kind?: LocalAgent }, signal: AbortSignal) {
+  agentSearch(agent: Agent, input: { query: string; limit: number; kind?: LocalAgent }, signal: AbortSignal) {
+    return timeHostQuery('agents', input.query, () => this.searchAgents(agent, input, signal))
+  }
+
+  /**
+   * Every visible transcript of the session's scope, newest first, with the
+   * text the Host's own query matches on (`match`), so the `@` menu can filter
+   * locally on each keystroke. Metadata only: it grants nothing, exactly like
+   * {@link agentSearch}. `complete` is false when the cap cut the list.
+   */
+  async agentCatalog(agent: Agent, signal: AbortSignal): Promise<{ items: AgentCandidate[]; complete: boolean }> {
+    const items = await timeHostQuery('agents-catalog', '', () => this.searchAgents(agent, { query: '', limit: AGENT_CATALOG_MAX }, signal, true))
+    return { items, complete: items.filter(row => row.warning === undefined).length < AGENT_CATALOG_MAX }
+  }
+
+  /**
+   * Run the scans a first `@` would otherwise wait for: the transcript scan
+   * (cached in the scanner) and the Chat Import status scan (cached here).
+   * Best effort and silent; called once when this Remote mounts.
+   */
+  async warm(signal: AbortSignal): Promise<void> {
+    const agents = this.ctx.get('referenceLocalAgents')
+    if (agents === undefined) return
+    const importer = this.ctx.get('chatImport')
+    await Promise.all(scanRequests(agents).map(async request => {
+      try {
+        const phase = hostQueryPhases(`agents-warm ${request.format}${request.path ? ' (custom path)' : ''}`)
+        const scanned = await agents.scanner.scanDiscover(request, signal)
+        phase.mark('scan')
+        phase.done(`sessions=${scanned.sessions.length}`)
+        if (importer?.scanDiscover) {
+          await this.agentScans.read(importer, '', JSON.stringify([request.format, request.path ?? null]),
+            () => importer.scanDiscover({ format: request.format, ...(request.path ? { path: request.path } : {}) }, AbortSignal.any([signal, AbortSignal.timeout(30_000)])), signal)
+        }
+      } catch { /* A failed warm-up only means the first query scans as before. */ }
+    }))
+  }
+
+  private async searchAgents(agent: Agent, input: { query: string; limit: number; kind?: LocalAgent }, signal: AbortSignal, withMatch = false): Promise<AgentCandidate[]> {
     const agents = this.ctx.get('referenceLocalAgents')
     if (agents === undefined) return []
     const importer = this.ctx.get('chatImport')
     {
       const settings = agents.preferences.get()
       const policy = agents.discoveryPolicy()
-      const requests: Array<{ format: string; path?: string }> = policy.roots.map(root => ({ format: scanFormat(root.kind), path: root.path }))
-      {
-        for (const kind of ALL_LOCAL_AGENTS) {
-          if (!settings.enabledAgents.includes(kind)) continue
-          const format = scanFormat(kind)
-          requests.push({ format })
-          const custom = expandRoot(settings.agentDirectories[kind] ?? '', homedir())
-          if (custom) requests.push({ format, path: custom })
-        }
-      }
+      const requests = scanRequests(agents)
+      const phases = hostQueryPhases(withMatch ? 'agents-catalog phases' : 'agents phases')
       const candidates: AgentCandidate[] = []
       const discovered: z.infer<typeof discoverySchema>['sessions'] = []
       const warnings: AgentCandidate[] = []
@@ -129,7 +191,7 @@ export class LocalAgentRemote extends TypertRemoteService {
           for (const warning of result.warnings) warnings.push({ id: `warning:${warnings.length}`, kind: 'scan-warning', label: warning.format, provider: '', warning: `${warning.target}: ${warning.error}` })
           for (const row of result.sessions) {
             const query = input.query.trim().toLowerCase()
-            if (query && ![row.title, row.project, row.sourcePath].some(value => value?.toLowerCase().includes(query))) continue
+            if (query && !agentMatchText(row).includes(query)) continue
             const key = JSON.stringify([row.format, row.sourcePath, row.sessionId])
             if ((input.kind && agentKind(row.format) !== input.kind) || seen.has(key) || (policy.scope === 'workspace' && !inWorkspace(row.cwd ?? '', agent.session.header.cwd ?? process.cwd()))) continue
             seen.add(key)
@@ -141,6 +203,7 @@ export class LocalAgentRemote extends TypertRemoteService {
           warnings.push({ id: `warning:${warnings.length}`, kind: 'scan-warning', label: request.format, provider: '', warning: error instanceof Error ? error.message : String(error) })
         }
       }
+      phases.mark('scan')
       if (importer?.scanDiscover) {
         const statuses = new Map<string, z.infer<typeof discoverySchema>['sessions'][number]['importStatus']>()
         // Import status is only needed for matched references; avoid competing corpus scans on every keystroke.
@@ -154,23 +217,38 @@ export class LocalAgentRemote extends TypertRemoteService {
         }))
         for (const row of discovered) row.importStatus = statuses.get(JSON.stringify([row.format, row.sourcePath, row.sessionId]))
       }
+      phases.mark('importStatus')
       discovered.sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0))
-      for (const row of discovered) {
+      // Availability stats each transcript's files: check a batch at once, keep newest-first order.
+      const resolved: Array<{ row: typeof discovered[number]; visible: boolean; referenceId: string | undefined }> = []
+      for (let offset = 0; offset < discovered.length; offset += AVAILABILITY_BATCH) {
+        signal.throwIfAborted()
+        if (resolved.filter(item => item.visible && (item.referenceId || settings.showImport)).length >= input.limit) break
+        resolved.push(...await Promise.all(discovered.slice(offset, offset + AVAILABILITY_BATCH).map(async row => {
+          const visible = await agents.conversationAvailability.visible({ format: row.format, path: row.sourcePath, sessionId: row.sessionId })
+          return { row, visible, referenceId: visible ? await agents.referenceForDiscovered(agentKind(row.format), row.sourcePath, row.sessionId) : undefined }
+        })))
+      }
+      phases.mark('availability')
+      for (const { row, visible, referenceId } of resolved) {
         signal.throwIfAborted()
         if (candidates.length >= input.limit) break
-        if (!await agents.conversationAvailability.visible({ format: row.format, path: row.sourcePath, sessionId: row.sessionId })) continue
+        if (!visible) continue
         const kind = agentKind(row.format)
-        const referenceId = await agents.referenceForDiscovered(kind, row.sourcePath, row.sessionId)
         if (!referenceId && !settings.showImport) continue
-        const id = referenceId ?? `scan:${randomUUID()}`
+        // Stable across searches, so a cached catalog row still resolves when picked.
+        const id = referenceId ?? `scan:${createHash('sha256').update(JSON.stringify([row.format, row.sourcePath, row.sessionId])).digest('base64url').slice(0, 32)}`
         if (!referenceId || referenceId.includes(':chat-import:')) {
           this.scannedTargets.set(`${owner}:${id}`, { owner, policy: JSON.stringify(settings), format: row.format, path: row.sourcePath, sessionIds: [row.sessionId] })
-          if (this.scannedTargets.size > 2000) this.scannedTargets.delete(this.scannedTargets.keys().next().value!)
+          if (this.scannedTargets.size > SCANNED_TARGETS_MAX) this.scannedTargets.delete(this.scannedTargets.keys().next().value!)
         }
         candidates.push({ id, kind, label: row.title || row.sessionId, provider: LOCAL_AGENT_LABEL[kind as LocalAgent] ?? row.format,
           ...(referenceId ? { referenceId } : { importOnly: true }), importStatus: row.importStatus,
-          ...(row.lastActiveAt == null ? {} : { updatedAt: row.lastActiveAt }) })
+          ...(row.lastActiveAt == null ? {} : { updatedAt: row.lastActiveAt }),
+          ...(withMatch ? { match: agentMatchText(row) } : {}) })
       }
+      phases.mark('rows')
+      phases.done(`discovered=${discovered.length} rows=${candidates.length}`)
       return [...warnings, ...candidates]
     }
   }
@@ -210,10 +288,21 @@ export class LocalAgentRemote extends TypertRemoteService {
     })
   }
 
-  private assertScannedSelection(agent: Agent, id: string): void {
+  /**
+   * An import-only row must be one this session can see. The menu may show
+   * rows from a catalog another session of the same workspace loaded, so a
+   * row this session has not registered is checked by listing this session's
+   * own visible rows (scans are cached) before refusing it.
+   */
+  private async ensureScannedSelection(agent: Agent, id: string, signal: AbortSignal): Promise<void> {
     if (!id.startsWith('scan:') && !id.includes(':chat-import:')) return
+    if (!this.scannedSelection(agent, id)) await this.searchAgents(agent, { query: '', limit: AGENT_CATALOG_MAX }, signal)
+    if (!this.scannedSelection(agent, id)) throw new Error('Conversation selection expired. Search and select it again.')
+  }
+
+  private scannedSelection(agent: Agent, id: string): boolean {
     const selected = this.scannedTargets.get(`${agent.session.header.id}:${id}`)
-    if (!selected || selected.owner !== agent.session.header.id || selected.policy !== JSON.stringify(this.ctx.get('referenceLocalAgents')?.preferences.get())) {
-      throw new Error('Conversation selection expired. Search and select it again.')
-    }  }
+    return selected !== undefined && selected.owner === agent.session.header.id
+      && selected.policy === JSON.stringify(this.ctx.get('referenceLocalAgents')?.preferences.get())
+  }
 }

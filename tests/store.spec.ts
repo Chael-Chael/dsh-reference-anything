@@ -5,6 +5,8 @@ import { ConversationStore, type ProviderConversationRow, type ProviderTurnRow }
 import type { referenceAnythingDomainSpec, SettingsRecord } from '../src/store/spec.ts'
 import { ConversationSyncManager } from '../src/sync/index.ts'
 import { ALL_LOCAL_AGENTS } from '../src/wire.ts'
+import { filterConversationCatalog } from '../src/client/catalog.ts'
+import { parseProviderQuery } from '../src/search.ts'
 
 class Table<V> implements KvTable<string, V> {
   data = new Map<string, V>()
@@ -401,6 +403,58 @@ describe('discovery: ranking and body search', () => {
 
     expect(db.list('q', undefined, 10)).toEqual([])
     expect(chunks).not.toHaveBeenCalled()
+  })
+
+  it('skips the body scan once titles fill the visible rows, even below the page limit', async () => {
+    const db = store()
+    await seed(db, 'c1', 'Cache design', '2026-08-17')
+    await seed(db, 'c2', 'Cache notes', '2026-08-16')
+    await seed(db, 'c3', 'New chat', '2026-08-15', ['cache invalidation again'])
+    const chunks = vi.spyOn(db.chunks, 'get')
+
+    expect(db.list('cache', undefined, 50, { contentBelow: 2 }).map(match => match.via)).toEqual(['title', 'title'])
+    expect(chunks).not.toHaveBeenCalled()
+    expect(db.list('cache', undefined, 50, { contentBelow: 3 }).map(match => match.via)).toEqual(['title', 'title', 'content'])
+  })
+
+  it('ranks a browser catalog exactly like the Host title search, and says when bodies are due', async () => {
+    const db = store()
+    await seed(db, 'c1', 'Cache design', '2026-08-17')
+    await seed(db, 'c2', 'cache', '2026-08-10')
+    await seed(db, 'c3', 'Notes on caches', '2026-08-16', [], 'claude')
+    await seed(db, 'c4', 'Code review', '2026-08-15', ['cache invalidation again'])
+    await seed(db, 'c5', 'Design doc', '2026-08-14', [], 'gemini')
+    const catalog = db.list('', undefined, 5000).map(({ key, row }) => ({ uriId: key, provider: row.provider, title: row.title, matchedVia: 'recent' }))
+    const cases: Array<[string, ProviderConversationRow['provider'] | undefined]> = [['cache', undefined], ['cd', undefined], ['design', undefined], ['c', undefined], ['zz', undefined], ['cache', 'claude'], ['gpt:cache', undefined]]
+    for (const [query, provider] of cases) {
+      const local = filterConversationCatalog(catalog, query, provider, 50, 2)
+      const parsed = parseProviderQuery(query)
+      const host = db.list(parsed.query, provider ?? parsed.provider, 50, { contentBelow: 2 })
+      expect(local.rows.map(row => row.uriId), query).toEqual(host.filter(match => match.via !== 'content').map(match => match.key))
+      if (!local.needsContent) expect(host.every(match => match.via !== 'content'), query).toBe(true)
+    }
+    expect(filterConversationCatalog(catalog, 'zz', undefined, 50, 2).needsContent).toBe(true)
+    expect(filterConversationCatalog(catalog, 'c', undefined, 50, 2).needsContent).toBe(false)
+  })
+
+  it('returns the same ranking from the yielding scan and yields between slices', async () => {
+    const db = store()
+    await seed(db, 'c1', 'pgvector notes', '2026-08-01')
+    for (let index = 0; index < 5; index++) await seed(db, `b${index}`, 'New chat', `2026-08-1${index}`, [`row ${index} mentions pgvector`])
+    const immediate = vi.spyOn(globalThis, 'setImmediate')
+    const yielding = await db.listYielding('pgvector', undefined, 10, { sliceMs: 0 })
+    expect(yielding.map(match => match.key)).toEqual(db.list('pgvector', undefined, 10).map(match => match.key))
+    expect(immediate).toHaveBeenCalled()
+    immediate.mockRestore()
+  })
+
+  it('stops a yielding body scan when the query is superseded', async () => {
+    const db = store()
+    for (let index = 0; index < 5; index++) await seed(db, `b${index}`, 'New chat', `2026-08-1${index}`, [`row ${index} mentions pgvector`])
+    const controller = new AbortController()
+    const pending = db.listYielding('pgvector', undefined, 10, { sliceMs: 0, signal: controller.signal })
+    controller.abort(new Error('superseded'))
+    await expect(pending).rejects.toThrow('superseded')
   })
 
   it('keeps a body excerpt in the casing it was written in', async () => {

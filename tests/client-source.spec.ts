@@ -902,6 +902,17 @@ function searchRow(overrides: Partial<SearchResult> = {}): SearchResult {
 
 
 describe('local Agent Chat Import upgrade row', () => {
+  it('asks for Chat Import status beside the search instead of after it', async () => {
+    let finish!: (rows: AgentCandidate[]) => void
+    const status = vi.fn(async () => ({ state: 'ready' as const, version: '0.26.0', missing: [], canUpgrade: false }))
+    const source = createLocalAgentSource(() => new Promise(resolve => { finish = resolve }), undefined, options(), undefined, undefined, undefined, { status, upgrade: vi.fn() })
+    const pending = source.candidates(session, request())
+    await Promise.resolve()
+    expect(status).toHaveBeenCalledOnce()
+    finish([])
+    await pending
+  })
+
   it('installs an absent provider directly from the menu without inserting text', async () => {
     const upgrade = vi.fn().mockResolvedValue(undefined)
     const source = createLocalAgentSource(async () => [], undefined, options(), undefined, undefined, undefined, {

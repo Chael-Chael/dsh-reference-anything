@@ -29,8 +29,24 @@ import { filterAgentCandidates, filterDriveCandidates } from './selection.ts'
 import { createUpdateSource, SettingsReleaseIntro } from './update-menu.tsx'
 import { pickDirectoryWithError } from './directory-picker.ts'
 import { registerNativeReferenceText } from './native-reference-text.tsx'
+import { draftStoreOf, restoreDraftTracking } from './draft-tracking.ts'
+import { MIN_DRAFT_CHARS, createCandidateRecall, rankSuggestions, type CandidateFetcher, type RankedSuggestion, type SuggestionCandidate } from './suggest.ts'
+import { SuggestionBar, type SuggestionBarProps } from './suggestion-bar.tsx'
+import { agentRowInsert, conversationRowInsert } from './source.ts'
 import { HOST_GROUPS, createReferenceGroupRegistry, hostSourceLoaded } from './source-registry.ts'
+import { createMenuQuery } from './menu-query.ts'
 import { withDisplayPolicy } from './source.ts'
+import { createTtlLoader } from './ttl-loader.ts'
+import { agentCatalogKey, createCatalogCache, filterAgentCatalog, filterConversationCatalog, type Catalog } from './catalog.ts'
+
+/** How long the @ agent group reuses a Chat Import compatibility answer. */
+const CHAT_IMPORT_STATUS_TTL_MS = 30_000
+/** Age after which a local-agent catalog is refreshed behind the menu. */
+const AGENT_CATALOG_TTL_MS = 15_000
+/** Same for commands, skills and the local plugin list. */
+const GROUP_CATALOG_TTL_MS = 15_000
+const CONVERSATION_CATALOG_TTL_MS = 15_000
+const LIST_CATALOG_TTL_MS = 10_000
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -93,9 +109,15 @@ export function apply(ctx: ClientContext): void {
       scope.set({ ...scope.getSnapshot(), error: message(error), notice: undefined })
     }
   }
+  // The @ agent group asks on every keystroke; the answer only changes on install/upgrade.
+  const chatImportStatus = createTtlLoader(async () => {
+    if (!remote) throw new Error('remote is not mounted')
+    return unwrap(await remote.chatImportStatus())
+  }, CHAT_IMPORT_STATUS_TTL_MS)
   const refreshChatImport = async (): Promise<void> => {
     if (!remote) return
-    try { const chatImport = unwrap(await remote.chatImportStatus()); scope.set({ ...scope.getSnapshot(), chatImport, chatImportError: undefined }) }
+    chatImportStatus.clear()
+    try { const chatImport = await chatImportStatus.get(); scope.set({ ...scope.getSnapshot(), chatImport, chatImportError: undefined }) }
     catch (error) { scope.set({ ...scope.getSnapshot(), chatImportError: message(error) }) }
   }
   const refreshAgentStats = async (): Promise<void> => {
@@ -246,9 +268,47 @@ export function apply(ctx: ClientContext): void {
    * with an error — the next tick tries again.
    */
   // These defer rapid typing but deliberately retain no prior search rows.
-  const conversationSearch = createSearchDebounce<SearchResult>()
-  const agentSearch = createSearchDebounce<AgentCandidate>()
-  const driveSearch = createSearchDebounce<DriveCandidate>()
+  // Local-agent rows per working directory (the Host scopes them by the session's cwd), so a
+  // new session in the same workspace reuses them; the menu filters them locally.
+  const agentCatalogs = createCatalogCache<AgentCandidate>(AGENT_CATALOG_TTL_MS)
+  const agentCatalogFor = async (sessionId: SessionId, signal: AbortSignal): Promise<Catalog<AgentCandidate> | undefined> => {
+    const current = remote
+    if (!current) return undefined
+    try {
+      return await agentCatalogs.get(agentCatalogKey(sessions, sessionId), signal, async loadSignal => unwrap(await current.agentCatalog(sessionId, loadSignal)))
+    } catch {
+      signal.throwIfAborted()
+      // An older Host has no catalog, or it failed: fall back to per-query search.
+      return undefined
+    }
+  }
+  // Lists that change only on install or toggle; each keystroke filters them locally.
+  /** Menus of groups made with `defineReferenceGroup`, answered through the core Remote. */
+  const menuQuery = createMenuQuery(() => {
+    const current = remote
+    return current ? {
+      catalog: async (source, signal) => unwrap(await current.referenceCatalog({ source }, signal)),
+      search: async (source, query, limit, signal) => unwrap(await current.referenceSearch({ source, query, limit }, signal)),
+    } : undefined
+  }, GROUP_CATALOG_TTL_MS)
+  /** Every visible web conversation's metadata; title matching then runs in the browser. */
+  const conversationCatalogs = createCatalogCache<SearchResult>(CONVERSATION_CATALOG_TTL_MS)
+  const conversationCatalog = async (signal: AbortSignal): Promise<(Catalog<SearchResult> & { bodies?: boolean }) | undefined> => {
+    const current = remote
+    if (!current) return undefined
+    try {
+      return await conversationCatalogs.get('all', signal, async loadSignal => unwrap(await current.catalog(loadSignal)))
+    } catch (error) {
+      if (signal.aborted) throw error
+      return undefined // older Host without a catalog, or a failed load: search on the Host as before
+    }
+  }
+  const listCatalogs = createCatalogCache<unknown>(LIST_CATALOG_TTL_MS)
+  const cachedList = async <T,>(key: string, signal: AbortSignal, load: (signal: AbortSignal) => Promise<readonly T[]>): Promise<readonly T[]> =>
+    (await listCatalogs.get(key, signal, async loadSignal => ({ items: await load(loadSignal), complete: true }))).items as readonly T[]
+  const conversationSearch = createSearchDebounce<SearchResult>('conversations')
+  const agentSearch = createSearchDebounce<AgentCandidate>('agents')
+  const driveSearch = createSearchDebounce<DriveCandidate>('drives')
   const refreshStats = async (): Promise<void> => {
     if (!remote) return
     try {
@@ -273,6 +333,7 @@ export function apply(ctx: ClientContext): void {
     if (!remote) return
     try {
       unwrap(await remote.deleteConversation({ uriId }))
+      conversationCatalogs.clear()
       const current = scope.getSnapshot().browse
       await browse(current?.query ?? '', current?.provider, current?.offset ?? 0)
       await refreshStats()
@@ -288,6 +349,7 @@ export function apply(ctx: ClientContext): void {
       }
       if (!status || status.status !== 'running') {
         if (status) lastSyncFinishedAt = new Date().toISOString()
+        conversationCatalogs.clear()
         if (poll) clearInterval(poll)
         poll = undefined
         await refreshLocal()
@@ -322,11 +384,12 @@ export function apply(ctx: ClientContext): void {
     mounted.forEach((result, index) => { if (result.status === 'rejected') console.warn(`[reference-anything] ${REFERENCE_ANYTHING_REMOTES[index]!.key} Remote not mounted: ${message(result.reason)}`) })
     const dispose = () => { for (const disposeOne of disposers) void disposeOne() }
     const reflect = ctx.reflect as unknown as { get(name: string): unknown }
+    chatImportStatus.clear(); agentCatalogs.clear(); listCatalogs.clear(); menuQuery.clear(); conversationCatalogs.clear()
     remote = composeRemoteFace(Object.fromEntries(REFERENCE_ANYTHING_REMOTES.map(item => [item.key, reflect.get(`remote.${item.key}`) as object | undefined])))
     await refreshLocal()
     void quickRefreshOnOpen()
     void refreshUpdateStatus()
-    return () => { remote = undefined; if (poll) clearInterval(poll); dispose() }
+    return () => { remote = undefined; chatImportStatus.clear(); agentCatalogs.clear(); listCatalogs.clear(); menuQuery.clear(); conversationCatalogs.clear(); if (poll) clearInterval(poll); dispose() }
   }, 'reference-anything.client.remote')
 
   const inputTriggers = ctx.get('inputTriggers') as InputTriggerServiceContract
@@ -434,13 +497,22 @@ export function apply(ctx: ClientContext): void {
         return actx !== undefined && (inputTriggers.sessionOf(actx as ClientContext).headers.getSnapshot().get('reference')?.length ?? 0) > 1
       },
     })
-    const source = createConversationSource((query, provider, signal, limit) =>
-      conversationSearch.run(query, signal, async () => {
+    const source = createConversationSource(async (query, provider, signal, limit) => {
+      const contentBelow = Math.min(limit, picker.conversations.limit)
+      const catalog = await conversationCatalog(signal)
+      if (catalog?.complete) {
+        const local = filterConversationCatalog(catalog.items, query, provider, limit, contentBelow)
+        // Titles fill the visible rows, or no bodies are stored: the Host would find nothing more.
+        if (!local.needsContent || catalog.bodies === false) { void quickRefreshOnOpen(true); return local.rows }
+      }
+      return conversationSearch.run(query, signal, async () => {
         // Re-read after the debounce: the Remote can unmount with its scope.
         if (!remote) return []
         void quickRefreshOnOpen(true)
-        return unwrap(await remote.search({ query, ...(provider ? { provider } : {}), limit }, signal))
-      }), t, optionsFor('conversations'), {
+        // Bodies are scanned only while titles fill less than the visible rows.
+        return unwrap(await remote.search({ query, ...(provider ? { provider } : {}), limit, contentBelow }, signal))
+      })
+    }, t, optionsFor('conversations'), {
         health: () => scope.getSnapshot().health,
         healthCheck: () => ({ pending: quickHealthPending, error: quickHealthError }),
         sync: () => startSync(scope.getSnapshot().settings.enabledProviders, 'incremental'),
@@ -467,12 +539,14 @@ export function apply(ctx: ClientContext): void {
     const loaded = scope.getSnapshot().loadedSources
     const live = (group: PickerSource) => picker[group].enabled && hostSourceLoaded(HOST_GROUPS[group]?.source, loaded)
     if (live('conversations')) disposers.push(inputTriggers.registerSource(source))
-    if (picker.commands.enabled) disposers.push(inputTriggers.registerSource(createCommandSource(async (sessionId, signal) => { signal.throwIfAborted(); return unwrap(await ctx.remote.commands.list(sessionId)) }, t, optionsFor('commands'))))
-    if (picker.skills.enabled) disposers.push(inputTriggers.registerSource(createSkillSource(async (sessionId, signal) => {
-        const result = await ctx.remote.skills.list({ sessionId }, signal)
+    if (picker.commands.enabled) disposers.push(inputTriggers.registerSource(createCommandSource((sessionId, signal) =>
+      cachedList(`commands:${sessionId}`, signal, async () => unwrap(await ctx.remote.commands.list(sessionId))), t, optionsFor('commands'))))
+    if (picker.skills.enabled) disposers.push(inputTriggers.registerSource(createSkillSource((sessionId, signal) =>
+      cachedList(`skills:${sessionId}`, signal, async (loadSignal) => {
+        const result = await ctx.remote.skills.list({ sessionId }, loadSignal)
         if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
         return result.value.skills
-      }, t, optionsFor('skills'))))
+      }), t, optionsFor('skills'))))
     if (picker.files.enabled || officialReferences) {
       const files = createFileSource(async (sessionId, query, signal) => {
         // Disabled sources still register codecs for saved RA chips.
@@ -488,18 +562,23 @@ export function apply(ctx: ClientContext): void {
       const result = await referenceCandidates(sessionId, signal, () => ctx.remote.sessionReferenceResolver.candidates(sessionId, query, signal))
       return result.ok ? result.value : []
     }, t, { ...optionsFor('sessions'), prefixOnly: officialReferences }, sessions)))
-    if (live('agents')) disposers.push(inputTriggers.registerSource(createLocalAgentSource((sessionId, query, signal, limit, kind) =>
-      agentSearch.run(query, signal, async () => {
+    if (live('agents')) disposers.push(inputTriggers.registerSource(createLocalAgentSource(async (sessionId, query, signal, limit, kind) => {
+      const pick = (found: readonly AgentCandidate[]): AgentCandidate[] => {
+        const rows = filterAgentCandidates(found, scope.getSnapshot().settings.enabledAgents)
+        return [...rows.filter(row => row.warning !== undefined), ...rows.filter(row => row.warning === undefined).slice(0, limit)]
+      }
+      // A complete catalog answers every keystroke locally: no debounce, no round trip.
+      const catalog = await agentCatalogFor(sessionId, signal)
+      if (catalog?.complete) return pick(filterAgentCatalog(catalog.items, query, kind))
+      return agentSearch.run(query, signal, async () => {
         // Re-read after the debounce, as the conversation source does above.
         if (!remote) return []
-        const rows = filterAgentCandidates(
-          unwrap(await remote.agentSearch(sessionId, { query, limit: 100, ...(kind ? { kind } : {}) }, signal)),
-          scope.getSnapshot().settings.enabledAgents,
-        )
-        return [...rows.filter(row => row.warning !== undefined), ...rows.filter(row => row.warning === undefined).slice(0, limit)]
-      }), t, optionsFor('agents'), async (sessionId, id) => {
+        return pick(unwrap(await remote.agentSearch(sessionId, { query, limit: 100, ...(kind ? { kind } : {}) }, signal)))
+      })
+    }, t, optionsFor('agents'), async (sessionId, id) => {
         if (!remote?.agentImport) throw new Error(t('agent.importUnavailable'))
         const importedId = unwrap(await remote.agentImport(sessionId, { id }))
+        agentCatalogs.clear()
         ctx.uiWorkspace.openSession(importedId as SessionId)
       }, async (sessionId, id, span) => {
         if (!remote?.agentResume) throw new Error(t('agent.importUnavailable'))
@@ -510,10 +589,12 @@ export function apply(ctx: ClientContext): void {
           throw new Error(t('agent.draftChanged'))
         }
       }, picker.agents, {
-        status: async () => remote ? unwrap(await remote.chatImportStatus()) : undefined,
+        status: async () => remote ? chatImportStatus.get() : undefined,
         upgrade: async () => {
           if (!remote) throw new Error(t('menu.updateDisconnected'))
+          chatImportStatus.clear()
           const chatImport = unwrap(await remote.chatImportUpgradeInstall())
+          chatImportStatus.set(chatImport)
           scope.set({ ...scope.getSnapshot(), chatImport, chatImportError: undefined })
           notices.show(t(`chatImport.${chatImport.state}`, { version: chatImport.version }))
         },
@@ -533,8 +614,9 @@ export function apply(ctx: ClientContext): void {
     }
     if (live('plugins')) {
       disposers.push(inputTriggers.registerSource(createPluginSource(async (signal) => {
-        if (!remote) return []
-        return unwrap(await remote.localPlugins(signal)).filter(row =>
+        const current = remote
+        if (!current) return []
+        return (await cachedList('plugins', signal, async loadSignal => unwrap(await current.localPlugins(loadSignal)))).filter(row =>
           (!picker.plugins.onlyLive || row.status === 'live') &&
           (picker.plugins.showDeepSeek || !row.name.toLowerCase().startsWith('@deepseek-ai/')))
       }, t, optionsFor('plugins'))))
@@ -547,7 +629,7 @@ export function apply(ctx: ClientContext): void {
         const normalized = alias.trim().toLocaleLowerCase()
         if (normalized && !shortcuts[normalized]) shortcuts[normalized] = [group.id as PickerSource]
       }
-      const options = { order: settings.order, limit: settings.limit, maxCandidates: settings.maxCandidates, shortcuts, displayMode: picker.displayMode, updateMenu, guardMenuActions }
+      const options = { order: settings.order, limit: settings.limit, maxCandidates: settings.maxCandidates, shortcuts, displayMode: picker.displayMode, updateMenu, guardMenuActions, references: menuQuery }
       try { disposers.push(inputTriggers.registerSource(withDisplayPolicy(group.create(options), options, t))) }
       catch (error) { ctx.logger?.warn?.(`reference group ${group.id} failed to register: ${message(error)}`) }
     })
@@ -561,6 +643,7 @@ export function apply(ctx: ClientContext): void {
     if (!remote) return
     try {
       const count = unwrap(await remote.clearProvider({ provider }))
+      conversationCatalogs.clear()
       await Promise.all([refreshStats(), refreshStorage()])
       const current = scope.getSnapshot().browse
       if (current) await browse(current.query, current.provider, 0)
@@ -600,6 +683,8 @@ export function apply(ctx: ClientContext): void {
     if (!remote) return false
     try {
       const value = unwrap(await remote.settingsUpdate(settings))
+      // Enabled agents, scope and directories decide what the catalogs hold.
+      agentCatalogs.clear(); listCatalogs.clear(); menuQuery.clear(); conversationCatalogs.clear()
       applySources?.(value.picker)
       notices.show(t('notice.settingsSaved'), { settings: value, error: undefined })
       return true
@@ -610,6 +695,7 @@ export function apply(ctx: ClientContext): void {
     if (!remote) return
     try {
       const count = unwrap(await remote.clearRemoteMissing())
+      conversationCatalogs.clear()
       await Promise.all([refreshStats(), refreshStorage()])
       const current = scope.getSnapshot().browse
       if (current) await browse(current.query, current.provider, 0)
@@ -620,6 +706,7 @@ export function apply(ctx: ClientContext): void {
     if (!remote) return
     try {
       const count = unwrap(await remote.clearOldAccounts())
+      conversationCatalogs.clear()
       await Promise.all([refreshStats(), refreshStorage()])
       const current = scope.getSnapshot().browse
       if (current) await browse(current.query, current.provider, 0)
@@ -651,6 +738,65 @@ export function apply(ctx: ClientContext): void {
     ...props,
     releaseIntro: createElement(SettingsReleaseIntro, { useScope: props.useScope, shown: shownReleases, install: installPackageUpdate, t: props.t, locale: ctx.locale }),
   })
+  // Recommendation pills above the composer: recent outside conversations
+  // whose titles match the draft. Sources follow their sub-plugins exactly as
+  // the @ groups do; only list metadata is fetched, never a body.
+  const recall = createCandidateRecall()
+  const suggesters = new Map<string, SuggestionBarProps['suggest']>()
+  const suggesterFor = (sessionId: string): SuggestionBarProps['suggest'] => {
+    const known = suggesters.get(sessionId)
+    if (known) return known
+    const suggest: SuggestionBarProps['suggest'] = async (draft, skip, signal, onLater) => {
+      const current = remote
+      if (!current || draft.replace(/\s+/gu, '').length < MIN_DRAFT_CHARS) return []
+      const { settings, loadedSources } = scope.getSnapshot()
+      const picker = settings.picker ?? defaultPickerSettings()
+      const live = (group: PickerSource) => picker[group].enabled && hostSourceLoaded(HOST_GROUPS[group]?.source, loadedSources)
+      const fetchers: CandidateFetcher[] = []
+      if (live('conversations')) fetchers.push(async fetchSignal => {
+        const enabled = new Set(settings.enabledProviders)
+        const catalog = await conversationCatalog(fetchSignal)
+        const recent = catalog ? catalog.items.slice(0, 100) : unwrap(await current.search({ query: '', limit: 100 }, fetchSignal))
+        return recent.filter(row => enabled.has(row.provider)).map(row => {
+          const insert = conversationRowInsert(row)
+          return { key: `chat:${row.uriId}`, title: row.title.trim() || 'Untitled', sourceLabel: insert.label.split('·')[0]!, logo: { provider: row.provider }, updatedAt: Date.parse(row.updatedAt), insert }
+        })
+      })
+      if (live('agents')) fetchers.push(async fetchSignal => filterAgentCandidates(unwrap(await current.agentSearch(sessionId, { query: '', limit: 100 }, fetchSignal)), settings.enabledAgents)
+        .flatMap(row => {
+          const insert = agentRowInsert(row)
+          return insert ? [{ key: `agent:${row.referenceId ?? row.id}`, title: row.label.trim() || 'Untitled', sourceLabel: row.provider || row.kind, ...((ALL_LOCAL_AGENTS as readonly string[]).includes(row.kind) ? { logo: { agent: row.kind as LocalAgent } } : {}), ...(row.updatedAt === undefined ? {} : { updatedAt: row.updatedAt }), insert }] : []
+        }))
+      if (!fetchers.length) return []
+      const key = JSON.stringify([sessionId, live('conversations'), live('agents'), settings.enabledProviders, settings.enabledAgents])
+      const rank = (rows: readonly SuggestionCandidate[]) => rankSuggestions(draft, rows, { now: Date.now(), skip })
+      return rank(await recall.recall(key, fetchers, signal, onLater && (rows => onLater(rank(rows)))))
+    }
+    suggesters.set(sessionId, suggest)
+    return suggest
+  }
+  ctx.effect(() => restoreDraftTracking, 'reference-anything.client.draft-tracking')
+  ;(ctx.slots as unknown as { inject(name: string, register: () => unknown): void }).inject('conversation.input.dock', () => (ctx.slots as unknown as {
+    register(config: { name: string; id: string; order: number; locale: string; inject: (sessionId: SessionId) => unknown }, component: typeof SuggestionBar): unknown
+  }).register({
+    name: 'conversation.input.dock', id: 'reference-anything-suggestions', order: 90, locale: REFERENCE_ANYTHING_NS,
+    inject: (sessionId) => {
+      const actx = sessions.scope(sessionId) as unknown as ClientContext & { bail(subject: unknown, event: string, request: unknown): unknown } | undefined
+      if (actx === undefined) throw new Error(`reference-anything: session "${String(sessionId)}" resolved no scope`)
+      const controller = inputTriggers.sessionOf(actx)
+      return {
+        sessionId: String(sessionId), draft: draftStoreOf(controller), menu: controller.menu, suggest: suggesterFor(String(sessionId)), t,
+        // shortcut: the same scoped event the trigger controller fires for a menu pick; DSH 0.2.x has no public insert API.
+        insert: (candidate, draft) => {
+          const end = draft.text.length
+          const applied = actx.bail(actx, 'slash/input-insert-reference', { reference: candidate.insert, span: { start: end, end, draftRev: draft.draftRev } }) === true
+          if (applied) recall.clear()
+          return applied
+        },
+      } satisfies Omit<SuggestionBarProps, 'insert'> & { insert: SuggestionBarProps['insert'] }
+    },
+  }, SuggestionBar))
+
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'reference-anything', order: 56, label: () => t('settings.title'), locale: REFERENCE_ANYTHING_NS,
     inject: () => ({

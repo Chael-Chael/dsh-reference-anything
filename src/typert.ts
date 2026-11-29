@@ -45,7 +45,10 @@ const SIGNATURES: Readonly<Record<string, string>> = {
   openListRemoveMount: 'openListRemoveMount(input: OpenListMountInput, signal: AbortSignal): Promise<boolean>',
   openListReindex: 'openListReindex(input: OpenListMountInput, signal: AbortSignal): Promise<OpenListReindex>',
   localPlugins: 'localPlugins(signal: AbortSignal): Promise<LocalPluginCandidate[]>',
+  catalog: 'catalog(signal: AbortSignal): Promise<ConversationCatalog>',
   sources: 'sources(signal: AbortSignal): Promise<string[]>',
+  referenceCatalog: 'referenceCatalog(input: ReferenceMenuSourceInput, signal: AbortSignal): Promise<ReferenceMenuCatalog>',
+  referenceSearch: 'referenceSearch(input: ReferenceMenuSearchInput, signal: AbortSignal): Promise<ReferenceMenuItem[]>',
   driveStatus: 'driveStatus(signal: AbortSignal): Promise<DriveStatus>',
 }
 

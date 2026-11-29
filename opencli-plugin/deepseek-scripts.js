@@ -73,7 +73,15 @@ export const historyScript = String.raw`async function (args) {
   }
 }`
 
+/** DeepSeek serves uploaded files from this host only; signed paths need no credential. */
+export const DEEPSEEK_FILE_ORIGIN = 'https://files.deepseeksvc.com'
+
 export const detailScript = String.raw`async function (args) {
+  const FILE_HOST = '${DEEPSEEK_FILE_ORIGIN}/api'
+  const MIME = { pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json',
+    html: 'text/html', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }
   const headers = (() => {
     try {
       const stored = JSON.parse(localStorage.getItem('userToken') || 'null')
@@ -103,8 +111,26 @@ export const detailScript = String.raw`async function (args) {
     const rows = messages.map((message, ordinal) => {
       const roleRaw = String(message.role || message.message_role || message.sender || '').toLowerCase()
       const role = /assistant|bot|model/.test(roleRaw) ? 'assistant' : 'user'
+      // Uploads live in FILE fragments; their signed_path is served by DeepSeek's file host
+      // (ty=r original document, ty=p image preview), not by the chat origin.
+      const fragmentFiles = Array.isArray(message.fragments) ? message.fragments
+        .filter(fragment => fragment && String(fragment.type || '').toUpperCase() === 'FILE' && Array.isArray(fragment.files))
+        .flatMap(fragment => fragment.files) : []
+      const uploads = fragmentFiles.filter(file => file && typeof file === 'object').map(file => {
+        const name = String(file.file_name || file.name || 'attachment')
+        const image = file.is_image === true
+        const extension = (name.match(/\.([a-z0-9]+)$/i) || ['', ''])[1].toLowerCase()
+        let locator = ''
+        const signed = typeof file.signed_path === 'string' ? file.signed_path : ''
+        if (file.status === 'SUCCESS' && /^\/file\?/.test(signed) && (!image || file.audit_result === 'pass')) {
+          locator = FILE_HOST + signed + (image ? '&ty=p&fmt=jpeg' : '&ty=r')
+        }
+        return { attachmentId: String(file.id || name), kind: image ? 'image' : 'file', name,
+          mimeType: image ? 'image/jpeg' : MIME[extension] || '',
+          size: Number(file.file_size || 0), locator, status: locator ? 'available' : 'unavailable' }
+      })
       const files = message.attachments || message.files || message.file_infos || []
-      const attachments = (Array.isArray(files) ? files : []).map((file, index) => {
+      const attachments = uploads.concat((Array.isArray(files) ? files : []).map((file, index) => {
         const candidate = String(file.download_url || file.url || file.path || '')
         let locator = ''
         try { if (candidate) { const url = new URL(candidate, location.origin); if (url.origin === location.origin && url.pathname !== '/') locator = url.pathname + url.search } } catch {}
@@ -114,7 +140,7 @@ export const detailScript = String.raw`async function (args) {
           kind: mimeType.startsWith('image/') || /\.(?:gif|jpe?g|png|webp)$/i.test(name) ? 'image' : 'file',
           name, mimeType,
           size: Number(file.size || file.file_size || 0), locator, status: locator ? 'available' : 'unavailable' }
-      })
+      }))
       return { conversationId: args.id, ordinal,
         messageId: String(message.id || message.message_id || ordinal),
         parentId: String(message.parent_id || message.parentId || ''), branchId: '', activeBranch: true,

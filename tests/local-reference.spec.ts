@@ -142,7 +142,7 @@ it('lists images and tool records as children and returns image pixels with a fi
   expect(page.content[0]).toMatchObject({ n: 1, role: 'user', children: true })
   expect(JSON.stringify(page)).not.toContain('secret tool output')
   const children = unwrap(await call({ source: 'local', id, op: 'list' })).items
-  expect(children).toEqual([{ source: 'local', id: `${id}>1`, title: 'image 1', kind: 'image', size: Math.floor(png.length * 3 / 4) },
+  expect(children).toEqual([{ source: 'local', id: `${id}>1`, title: 'image 1', kind: 'image', size: Buffer.from(png, 'base64').length },
     { source: 'local', id: `${id}>tools`, title: 'Tool calls and results (2)', kind: 'text' }])
   const tools = unwrap(await read({}, `${id}>tools`)).content
   expect(tools.map((row: any) => row.text)).toEqual(['[call read_file] {"file":"test"}', '[result] secret tool output'])

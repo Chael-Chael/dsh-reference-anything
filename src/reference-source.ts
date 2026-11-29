@@ -163,7 +163,37 @@ export interface ReferenceSourcePlugin {
   /** Upper bound for one send-time preview; the pre-step deadline still applies. */
   readonly previewTimeoutMs?: number
   readonly files?: ReferenceFileOptions
+  /** What the `@` menu may show; metadata only, never a grant. Absent for sources with their own menu Remote. */
+  readonly menu?: ReferenceMenuSource
 }
+
+/** One row a source offers the `@` menu: metadata only. */
+export interface ReferenceMenuItem {
+  readonly id: string
+  readonly title: string
+  /** Second line, such as a folder or provider. */
+  readonly subtitle?: string
+  readonly kind?: string
+  readonly updatedAt?: number
+  /** Lowercased text the menu matches against; the title when absent. */
+  readonly match?: string
+}
+
+/** A source's whole menu list, filtered in the browser on each keystroke. */
+export interface ReferenceMenuCatalog {
+  readonly items: readonly ReferenceMenuItem[]
+  /** False when `items` is only part of the source; the menu then asks `search` too. */
+  readonly complete: boolean
+}
+
+/** How the core's generic `@` menu Remote reaches a source. */
+export interface ReferenceMenuSource {
+  catalog?(signal: AbortSignal): Promise<ReferenceMenuCatalog>
+  search?(query: string, limit: number, signal: AbortSignal): Promise<readonly ReferenceMenuItem[]>
+}
+
+/** Items one catalog may carry; past this it is cut and marked incomplete. */
+export const MENU_CATALOG_MAX = 5000
 
 // ---------------------------------------------------------------------------
 // Errors and rendering shared by the host and the SDK.
@@ -302,8 +332,14 @@ export interface ReferenceSourceDefinition {
   readonly args?: Readonly<Record<string, ReferenceArgSpec>>
   /** Load one whole object. Throw a coded error when it is missing or not allowed. */
   load(id: string, signal: AbortSignal): Promise<ReferenceDoc>
-  /** Candidates for a source-wide list or title search. */
+  /** Candidates for a source-wide list or title search; also the `@` menu's search. */
   list?(query: string, args: ReferenceArgs, call: ReferenceCall): Promise<ReferenceDocListing>
+  /**
+   * Every candidate's metadata at once, so the `@` menu filters in the browser
+   * without a round trip per keystroke. Optional; without it the menu calls `list`.
+   * Return `complete: false` when the list is only part of the source.
+   */
+  catalog?(signal: AbortSignal): Promise<{ readonly items: readonly ReferenceMenuItem[]; readonly complete?: boolean }>
   /** Bytes of a binary child. */
   fetch?(id: string, child: ReferenceDocChild, maxBytes: number, signal: AbortSignal): Promise<ReferenceAttachmentPayload>
   claim?(ref: ReferenceRef): string | undefined
@@ -410,6 +446,34 @@ function pageText(base: Omit<ReferenceTextResult, 'content' | 'next'>, items: re
  * read (paged text, `textOffset`-exact continuation, binary children through
  * `fetch`), revision fingerprints and `@` previews.
  */
+/** The `@` menu half of {@link defineReferenceSource}: the catalog when given, else `list`. */
+function menuOf(definition: ReferenceSourceDefinition): ReferenceMenuSource {
+  const row = (item: ReferenceMenuItem): ReferenceMenuItem => ({
+    id: String(item.id), title: shortTitle(String(item.title ?? '')),
+    ...(item.subtitle ? { subtitle: String(item.subtitle) } : {}),
+    ...(item.kind ? { kind: String(item.kind) } : {}),
+    ...(typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt) ? { updatedAt: item.updatedAt } : {}),
+    ...(item.match ? { match: String(item.match).toLowerCase() } : {}),
+  })
+  return {
+    ...(definition.catalog ? {
+      async catalog(signal) {
+        signal.throwIfAborted()
+        const value = await definition.catalog!(signal)
+        const items = Array.isArray(value?.items) ? value.items : []
+        return { items: items.slice(0, MENU_CATALOG_MAX).map(row), complete: value.complete !== false && items.length <= MENU_CATALOG_MAX }
+      },
+    } : {}),
+    ...(definition.list ? {
+      async search(query, limit, signal) {
+        signal.throwIfAborted()
+        const listing = await definition.list!(query, { query, limit }, { budget: Number.MAX_SAFE_INTEGER, signal, cwd: '' })
+        return listing.items.slice(0, limit).map(item => row({ id: item.id, title: item.title, ...(item.kind ? { kind: item.kind } : {}), ...(item.updatedAt === undefined ? {} : { updatedAt: item.updatedAt }) }))
+      },
+    } : {}),
+  }
+}
+
 export function defineReferenceSource(definition: ReferenceSourceDefinition): ReferenceSourcePlugin {
   const { source } = definition
   const pageSize = Math.min(100, Math.max(1, definition.pageSize ?? 20))
@@ -439,6 +503,7 @@ export function defineReferenceSource(definition: ReferenceSourceDefinition): Re
     ...(definition.ungated ? { ungated: (id, call) => definition.ungated!(target(id).object, call) } : {}),
     ...(definition.check ? { check: (id, signal) => definition.check!(target(id).object, signal) } : {}),
     parentOf: id => splitChildId(id)?.parent,
+    ...(definition.list || definition.catalog ? { menu: menuOf(definition) } : {}),
     describe: () => ({ ops, as, ...(definition.args ? { args: definition.args } : {}),
       usage: definition.usage ?? `${source} objects: list to find ids, read an id for its text, search inside an id for a literal phrase.`,
       ...(definition.examples ? { examples: definition.examples } : {}) }),

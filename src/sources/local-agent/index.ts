@@ -1,4 +1,5 @@
 import { LocalConversationScanner } from '../../local-conversation-scanner.ts'
+import { agentScanProbeDomainSpec, agentScanSnapshotDomainSpec, domainScanSnapshots } from '../../agent-scan-snapshots.ts'
 import { assertLocalScope, assertLocalSourceEnabled } from '../../local-reference.ts'
 /**
  * Reference source over transcripts other coding agents leave on disk.
@@ -186,6 +187,9 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** Delay after mount before the background warm-up scan, so it does not compete with startup. */
+const WARM_DELAY_MS = 1_500
+
 /** Lists and reads other agents' transcripts from the local filesystem. */
 export class LocalAgentService extends Service implements ReferenceSource {
   static inject = inject
@@ -233,11 +237,41 @@ export class LocalAgentService extends Service implements ReferenceSource {
     this.ctx.effect(() => () => this.scanner.dispose(), 'reference-local-agent.scannerClose')
     this.ctx.effect(() => () => this.conversationAvailability.dispose(), 'reference-local-agent.availabilityClose')
     this.store = new AgentBookmarkStore(domain)
+    // Not awaited: the source is usable at once, and snapshots attach when the table opens.
+    // Without the table the first query after a restart just scans cold.
+    this.ctx.effect(() => {
+      let closed = false
+      let scans: Array<{ close(): Promise<void> }> = []
+      const warn = (what: string) => (error: unknown) => {
+        if (!closed) this.ctx.logger.warn(`reference local discovery: ${what} unavailable (${error instanceof Error ? error.message : String(error)})`)
+        return undefined
+      }
+      // Probes are optional: without them the snapshots still work and a restart only rescans fully.
+      void Promise.all([
+        this.ctx.storageDomain.open(agentScanSnapshotDomainSpec),
+        this.ctx.storageDomain.open(agentScanProbeDomainSpec).catch(warn('scan probes')),
+      ]).then(([domain, probes]) => {
+        scans = probes ? [domain, probes] : [domain]
+        if (closed) { for (const opened of scans) void opened.close(); return }
+        this.scanner.usePersistence(domainScanSnapshots(domain, probes))
+      }, warn('scan snapshots'))
+      return () => { closed = true; this.scanner.usePersistence(undefined); for (const opened of scans) void opened.close() }
+    }, 'reference-local-agent.scanSnapshots')
     this.setAgentDirectories(this.preferences.get().agentDirectories)
     this.ctx.effect(() => this.preferences.subscribe(value => { this.setAgentDirectories(value.agentDirectories) }), 'reference-local-agent.preferences')
     this.ctx.effect(() => this.ctx.references.registerSource(this), 'reference-local-agent.registerSource()')
     this.ctx.effect(() => this.ctx.references.registerPlugin(localReferencePlugin(this.ctx)), 'reference-local-agent.registerPlugin()')
-    mountRemote(this.ctx, scope => new LocalAgentRemote(scope), LOCAL_AGENT_TYPERT_MANIFEST)
+    mountRemote(this.ctx, (scope) => {
+      const remote = new LocalAgentRemote(scope)
+      // Scan once in the background so the first `@` does not wait for a cold scan.
+      scope.effect(() => {
+        const controller = new AbortController()
+        const timer = setTimeout(() => { void remote.warm(controller.signal) }, WARM_DELAY_MS)
+        timer.unref?.()
+        return () => { clearTimeout(timer); controller.abort() }
+      }, 'reference-local-agent.warm')
+      return remote
+    }, LOCAL_AGENT_TYPERT_MANIFEST)
   }
 
   /**

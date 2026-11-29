@@ -6,13 +6,18 @@ import type { ChatProvider } from '../../store/spec.ts'
 import type { SyncMode } from '../../sync/index.ts'
 import type { TokenProvider } from '../../web-chat-token.ts'
 import type {} from './index.ts'
+import { timeHostQuery } from '../../query-timing.ts'
 
 export class WebChatRemote extends TypertRemoteService {
   constructor(ctx: Context) { super(ctx, REMOTE_SERVICE_KEYS.webChat) }
 
-  search(input: { query: string; provider?: ChatProvider; limit: number }, signal: AbortSignal) {
+  catalog(signal: AbortSignal) {
+    return this.ctx.referenceChatHistory.catalog(signal)
+  }
+
+  search(input: { query: string; provider?: ChatProvider; limit: number; contentBelow?: number }, signal: AbortSignal) {
     signal.throwIfAborted()
-    return this.ctx.referenceChatHistory.search(input.query, input.provider, input.limit, signal)
+    return timeHostQuery('conversations', input.query, () => this.ctx.referenceChatHistory.search(input.query, input.provider, input.limit, signal, input.contentBelow))
   }
   health(signal: AbortSignal) { return this.ctx.referenceChatHistory.health(signal) }
   quickHealth(signal: AbortSignal) { return this.ctx.referenceChatHistory.quickHealth(signal) }

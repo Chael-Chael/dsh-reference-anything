@@ -321,6 +321,7 @@ export function registerProvider(config) {
       const result = await evaluate(page, ATTACHMENT_SCRIPT, {
         locator,
         origin: new URL(config.home).origin,
+        fileOrigins: config.fileOrigins || [],
         maxBytes,
       }, `${config.site} attachment`)
       if (result?.code === 'AUTH') throw new AuthRequiredError(config.domain)
@@ -360,9 +361,11 @@ export const ATTACHMENT_SCRIPT = String.raw`async function (args) {
       try { await body?.cancel?.() } catch {}
     }
     const target = new URL(args.locator, args.origin)
-    if (target.origin !== args.origin) return JSON.stringify({ ok: false, message: 'cross-origin locator refused' })
-    const response = await fetch(target.href, { credentials: 'include', redirect: 'error' })
-    if (response.url && new URL(response.url).origin !== args.origin) {
+    // A provider's declared file host serves signed URLs; it never gets the chat cookies.
+    const fileHost = Array.isArray(args.fileOrigins) && args.fileOrigins.includes(target.origin)
+    if (target.origin !== args.origin && !fileHost) return JSON.stringify({ ok: false, message: 'cross-origin locator refused' })
+    const response = await fetch(target.href, { credentials: fileHost ? 'omit' : 'include', redirect: 'error' })
+    if (response.url && new URL(response.url).origin !== target.origin) {
       await cancelBody(response.body)
       return JSON.stringify({ ok: false, message: 'cross-origin redirect refused' })
     }

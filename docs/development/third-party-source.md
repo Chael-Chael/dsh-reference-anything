@@ -13,8 +13,10 @@ Reference Anything 的每个来源都是一个独立的 DSH 插件。第三方�
 | 来源插件 | 是 | 让模型通过 `reference` 工具列出、搜索、读取条目 | `ctx.references.registerPlugin(defineReferenceSource({ source, load, list }))` |
 | 来源设置 | 否 | 用户可改的选项，核心负责存储与迁移 | `ctx.references.defineSettings(id, definition)` |
 | 子项（附件） | 否 | 图片、文件作为子 id，模型用 `read` + `as: "image" \| "file"` 取回 | `ReferenceDoc.children` + `fetch` |
-| `@` 菜单分组 | 否 | 用户在输入框里挑选条目 | 浏览器端 `ctx.referenceSources.register(group)` |
-| Remote | 有菜单分组时 | 浏览器端查询宿主 | 自己的 `TypertRemoteService` 与 Typert 贡献 |
+| `@` 菜单目录 | 否（有菜单分组时建议） | 一次给出全部条目的元数据，菜单在浏览器里逐键过滤 | `defineReferenceSource({ catalog })` |
+| `@` 菜单分组 | 否 | 用户在输入框里挑选条目 | 浏览器端 `ctx.referenceSources.register(defineReferenceGroup({ id, label, source }))` |
+
+不需要自己写 Remote：核心的通用 Remote（`referenceCatalog` / `referenceSearch`）按 `source` 路由到来源插件的 `catalog` 与 `list`（2026-11-18 起，见 [P2 任务记录](tasks/instant-reference-query-p2.md)）。
 
 宿主端的 `defineReferenceSource`、`referenceError`、`readAllText` 从 `dsh-reference-anything/source` 导入；类型与浏览器安全的辅助函数从 `dsh-reference-anything/sdk` 导入。
 
@@ -41,7 +43,8 @@ ctx.effect(() => ctx.references.registerPlugin(defineReferenceSource({
 - `id`：由插件发放，跨重启有效，可逆编码、不建登记表；不含凭据、用户名或绝对路径，也不能让 `..` 跳出范围。`>` 保留给子项（`<id>><key>`）。
 - 授权：只有用户 `@` 才授权该 id 及其子项。不带 id 的 `list` 与按标题 `search` 只返回元数据、不授权；`read` 与 id 内 `search` 未授权时报 `UNAUTHORIZED`。工具结果里出现的引用不算授权。
 - `load(id, signal)`：返回 `{ title, content: [{ role?, text }], children?, partial?, notice? }`。条目不存在或不允许读时抛 `referenceError(code, message)`，不返回空结果；每次调用都重查自己的开关、目录与账号。文件内容用 `role: 'document'`。
-- `list(query, args, call)`：只按标题等元数据匹配，不把正文交给模型。
+- `list(query, args, call)`：只按标题等元数据匹配，不把正文交给模型。没有完整目录时，它也是 `@` 菜单的搜索。
+- `catalog(signal)`（可选）：返回 `{ items: [{ id, title, subtitle?, kind?, updatedAt?, match? }], complete? }`，一次给出全部条目的元数据。核心在浏览器缓存 15 秒（过期先用旧的、后台刷新），每次按键本地按标题打分过滤（与网页会话同一套规则），不再请求宿主。`match` 是额外参与匹配的小写文本（如所在目录），缺省用标题。超过 5000 条或返回 `complete: false` 时，菜单在本地命中之后再追加 `list` 的防抖搜索结果。目录只放元数据，不授权。
 - 子项：`children: [{ key, title, kind: 'image' | 'file' | 'text', item? }]`，二进制子项由 `fetch(id, child, maxBytes)` 返回字节；核心负责落盘、类型检测、≤10 MiB 图片附像素与清理，上限由 `files.maxBytes` 决定。
 - 错误：模型看到 `{ code, message, retry }`，`code` 为 `NOT_FOUND`、`UNAUTHORIZED`、`SOURCE_DISABLED`、`SOURCE_UNAVAILABLE`、`REVISION_CHANGED`、`UNSUPPORTED_OP`、`INVALID_ARGS`、`BUDGET_EXCEEDED`，`retry` 为 `relist`、`restart`、`none`。
 - 自带服务端分页的数据源可以直接实现 `ReferenceSourcePlugin`（`describe`、`list?`、`search?`、`read`），但必须在预算内产出并给出 `next`（宿主超预算只报错不截断），并用 `readAllText` 自测：按 `next` 拼接须逐字还原原文。
@@ -66,26 +69,22 @@ settings.get()            // 同步读取当前值
 
 ## `@` 菜单分组
 
-浏览器端插件声明 `inject: ['remote', 'referenceSources']`：
+浏览器端插件声明 `inject: ['referenceSources']`：
 
 ```ts
-ctx.effect(() => ctx.referenceSources.register({
-  id: 'notes', label: 'Notes', hostSource: 'notes', order: 45, aliases: ['note'],
-  create: options => ({ trigger: '@', name: 'Notes', order: options.order, candidates, onPick, codec }),
-}))
+import { defineReferenceGroup } from 'dsh-reference-anything/sdk'
+
+ctx.effect(() => ctx.referenceSources.register(defineReferenceGroup({
+  id: 'notes', label: 'Notes', source: 'notes', order: 45, aliases: ['note'],
+  icon: 'file', appearance: 'file',
+})))
 ```
 
-- `hostSource` 填宿主来源 id：来源未加载时分组自动隐藏。
-- `create(options)` 收到用户在设置中为该分组配置的顺序、条数和快捷词；核心再套上统一的折叠与展开行为。
-- 用 `scopedGroupQuery(query, id, options)` 处理 `note:` 这类前缀，用 `formatReferenceMention(ref, label)` 生成插入文本。
+- `source` 填宿主来源 id：来源未加载时分组自动隐藏，候选由核心经通用 Remote 取自该来源的 `catalog` / `list`。
+- 核心套用用户在设置中为该分组配置的顺序、条数和快捷词（`note:` 前缀），以及统一的折叠与展开行为。
+- `row(item)` 可改单行的名称、描述或图标；插入文本仍由 `formatReferenceMention` 按 `item.id` 生成。
 - 插入的 `appearance` 只能是 `file`、`folder` 或 `session`（DSH 输入框的限制）。
-
-## Remote
-
-分组要从宿主取候选时，宿主端挂一个 `TypertRemoteService`，浏览器端用 `ctx.remote.$mount` 挂同一份调用描述。两点必须遵守：
-
-1. Typert 每个包名只接受一份贡献：用自己的包名，不要复用 `dsh-reference-anything`。
-2. 宿主端放在 `ctx.inject(['typert'], ...)` 里挂载，没有 Typert 的环境中来源仍可供模型使用。
+- 需要动作行、下钻等菜单引擎不支持的行为时，仍可自己写 `{ id, label, hostSource, create(options) }`：`options.references.find(source, query, limit, signal)` 返回同样的行，`scopedGroupQuery` 与 `formatReferenceMention` 照旧可用。此时若还要自己的 Remote，宿主端放在 `ctx.inject(['typert'], ...)` 里挂载，并用自己的包名（Typert 每个包名只接受一份贡献）。
 
 ## 打包
 

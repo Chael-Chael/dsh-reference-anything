@@ -20,6 +20,10 @@ export const CONTENT_MIN_QUERY = 2
 export const CONTENT_SCAN_LIMIT = 300
 /** Characters of one conversation a body scan reads before giving up on it. */
 export const CONTENT_SCAN_CHARS = 200_000
+/** Longest stretch an interactive body scan holds the Host event loop. */
+export const CONTENT_SLICE_MS = 8
+
+export interface ListOptions { readonly contentBelow?: number }
 /** Stable final tie-breaker for equally relevant, equally recent conversations. */
 const PROVIDER_ORDER: Readonly<Record<ChatProvider, number>> = {
   chatgpt: 0, claude: 1, gemini: 2, deepseek: 3, grok: 4, kimi: 5, qwen: 6, qianwen: 7, doubao: 8,
@@ -154,9 +158,59 @@ export class ConversationStore {
    * @param query - user query, provider prefix already stripped.
    * @param provider - restrict to one provider.
    * @param limit - maximum results.
+   * @param options.contentBelow - scan bodies only while fewer than this many
+   *   titles matched; defaults to `limit`. The `@` menu passes its visible row
+   *   count so a query with a screenful of title hits skips the body scan.
    * @returns matches, best first, capped at `limit`.
    */
-  list(query: string, provider: ChatProvider | undefined, limit: number): ConversationMatch[] {
+  list(query: string, provider: ChatProvider | undefined, limit: number, options: ListOptions = {}): ConversationMatch[] {
+    const plan = this.titlePass(query, provider, limit, options)
+    if (plan.content === undefined) return plan.results
+    const { results, content: { pattern, rows } } = plan
+    for (const [key, row] of rows) {
+      const hit = this.findInBody(key, row, pattern)
+      if (!hit) continue
+      results.push({ key, row, via: 'content', snippet: hit })
+      if (results.length >= limit) break
+    }
+    return results
+  }
+
+  /**
+   * {@link list} for an interactive surface: the body scan yields to the
+   * event loop every `sliceMs` and stops when `signal` aborts, so one slow
+   * query never stalls the Host's other requests (a superseded keystroke
+   * stops scanning instead of finishing work nobody will see).
+   */
+  async listYielding(
+    query: string, provider: ChatProvider | undefined, limit: number,
+    options: ListOptions & { signal?: AbortSignal; sliceMs?: number } = {},
+  ): Promise<ConversationMatch[]> {
+    options.signal?.throwIfAborted()
+    const plan = this.titlePass(query, provider, limit, options)
+    if (plan.content === undefined) return plan.results
+    const { results, content: { pattern, rows } } = plan
+    const sliceMs = options.sliceMs ?? CONTENT_SLICE_MS
+    let sliceStart = performance.now()
+    for (const [key, row] of rows) {
+      if (performance.now() - sliceStart >= sliceMs) {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        options.signal?.throwIfAborted()
+        sliceStart = performance.now()
+      }
+      const hit = this.findInBody(key, row, pattern)
+      if (!hit) continue
+      results.push({ key, row, via: 'content', snippet: hit })
+      if (results.length >= limit) break
+    }
+    return results
+  }
+
+  /** Recent and title passes; `content` is set when a body scan is still due. */
+  private titlePass(query: string, provider: ChatProvider | undefined, limit: number, options: ListOptions): {
+    results: ConversationMatch[]
+    content?: { pattern: RegExp; rows: Array<[string, ConversationRecord]> }
+  } {
     const needle = query.trim()
     const activeScopes = this.activeAccountScopes()
     const candidates = [...this.conversations.entries()]
@@ -164,7 +218,7 @@ export class ConversationStore {
         && (!activeScopes.has(row.provider) || activeScopes.get(row.provider) === row.accountScope))
       .sort(compareConversationRows)
     if (needle === '') {
-      return candidates.slice(0, limit).map(([key, row]) => ({ key, row, via: 'recent' as const }))
+      return { results: candidates.slice(0, limit).map(([key, row]) => ({ key, row, via: 'recent' as const })) }
     }
 
     const titled: Array<{ key: string; row: ConversationRecord; match: TitleMatch }> = []
@@ -179,16 +233,10 @@ export class ConversationStore {
 
     const results: ConversationMatch[] = titled.slice(0, limit)
       .map(({ key, row }) => ({ key, row, via: 'title' as const }))
-    if (results.length >= limit || needle.length < CONTENT_MIN_QUERY) return results
-
+    const contentBelow = Math.min(limit, options.contentBelow ?? limit)
+    if (results.length >= contentBelow || needle.length < CONTENT_MIN_QUERY) return { results }
     const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu')
-    for (const [key, row] of unmatched.slice(0, CONTENT_SCAN_LIMIT)) {
-      const hit = this.findInBody(key, row, pattern)
-      if (!hit) continue
-      results.push({ key, row, via: 'content', snippet: hit })
-      if (results.length >= limit) break
-    }
-    return results
+    return { results, content: { pattern, rows: unmatched.slice(0, CONTENT_SCAN_LIMIT) } }
   }
 
   stats(providers: readonly ChatProvider[]): ProviderStats[] {

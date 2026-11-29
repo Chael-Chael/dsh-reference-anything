@@ -5,7 +5,7 @@ import type { FileReferenceCandidate } from '@deepseek-ai/dsh-file-reference/typ
 import type { SessionReferenceMentionCandidate } from '@deepseek-ai/dsh-session-reference/types'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {
-  CandidateRequest, ClientSessionContext, InputTriggerCandidate, InputTriggerSource, TokenSpan,
+  CandidateRequest, ClientSessionContext, InputTriggerCandidate, InputTriggerSource, ReferenceInsert, TokenSpan,
 } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
@@ -20,6 +20,7 @@ import {
 } from './provider-icons.tsx'
 import type { REFERENCE_ANYTHING_NS } from './locale.ts'
 import type { MenuViewportAnchor, PickerMenuActionGuard, PickerMenuUpdater } from './menu-update.ts'
+import { now, queryTimingEnabled, reportQueryTiming } from './query-timing.ts'
 
 const LABEL: Record<ChatProvider, string> = {
   chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', deepseek: 'DeepSeek', grok: 'Grok', kimi: 'Kimi', qwen: 'Qwen', qianwen: '千问', doubao: '豆包',
@@ -159,11 +160,27 @@ export interface SearchDebounce<V> {
   run(query: string, signal: AbortSignal, fetch: () => Promise<readonly V[]>): Promise<readonly V[]>
 }
 
-export function createSearchDebounce<V>(): SearchDebounce<V> {
+export function createSearchDebounce<V>(source = 'search'): SearchDebounce<V> {
   return {
     async run(query, signal, fetch) {
-      if (query.trim() && !await settle(SEARCH_DEBOUNCE_MS, signal)) return []
-      return fetch()
+      if (!queryTimingEnabled()) {
+        if (query.trim() && !await settle(SEARCH_DEBOUNCE_MS, signal)) return []
+        return fetch()
+      }
+      const start = now()
+      if (query.trim() && !await settle(SEARCH_DEBOUNCE_MS, signal)) {
+        reportQueryTiming({ source, query, debounceMs: now() - start, rows: 0, aborted: true })
+        return []
+      }
+      const fetched = now()
+      try {
+        const rows = await fetch()
+        reportQueryTiming({ source, query, debounceMs: fetched - start, fetchMs: now() - fetched, rows: rows.length, aborted: signal.aborted })
+        return rows
+      } catch (error) {
+        reportQueryTiming({ source, query, debounceMs: fetched - start, fetchMs: now() - fetched, rows: 0, aborted: true })
+        throw error
+      }
     },
   }
 }
@@ -562,12 +579,14 @@ export function createLocalAgentSource(
       if (scoped === undefined) return []
       const match = query.trim().match(/^([^@:\s/]+):(.*)$/u)
       const target = match ? options.sourceAliasTargets?.[match[1]!.toLocaleLowerCase()] : undefined
-      const results = await search(session.sessionId, scoped, signal, options.maxCandidates, target as LocalAgent | undefined)
+      // Start the status probe beside the search; it is cached by the caller and must not add a serial round trip.
       let statusError: string | undefined
-      const compatibility = await chatImport?.status().catch(error => {
+      const status = chatImport?.status().catch(error => {
         statusError = error instanceof Error ? error.message : String(error)
         return undefined
       })
+      const results = await search(session.sessionId, scoped, signal, options.maxCandidates, target as LocalAgent | undefined)
+      const compatibility = await status
       upgradeAvailable = (compatibility?.state === 'incompatible' || compatibility?.state === 'unavailable') && compatibility.canUpgrade
       const upgradeRows: InputTriggerCandidate[] = upgrading || upgradeAvailable ? [{
         icon: () => '↑',
@@ -690,6 +709,21 @@ function decodeAgentReference(value: string): AgentReference {
 }
 function formatAgentMention(reference: AgentReference): string {
   return `@[${escapeLabel(reference.label)}](${agentReferenceUri(reference.id)})`
+}
+
+/** The chip the `@` menu inserts for one web-chat row; recommendation pills reuse it so both insert the same reference. */
+export function conversationRowInsert(row: Pick<SearchResult, 'uriId' | 'provider' | 'title'>): ReferenceInsert {
+  const reference = { uriId: row.uriId, label: `${LABEL[row.provider]}·${row.title.trim() || 'Untitled'}`.replace(/[\[\]]/gu, '') }
+  return { source: CONVERSATION_SOURCE, ref: encodeConversationReference(reference), label: reference.label, appearance: 'session', clipboardText: formatConversationMention(reference) }
+}
+
+/** The chip the `@` menu inserts for one readable local-agent row; undefined for import-only rows, which the menu does not insert either. */
+export function agentRowInsert(row: AgentCandidate): ReferenceInsert | undefined {
+  if (row.importOnly || row.warning !== undefined) return undefined
+  const chipProvider = row.provider === 'Kimi' ? 'Kimi CLI' : row.provider
+  const title = row.label.trim() || 'Untitled'
+  const reference = { id: row.referenceId ?? row.id, label: (chipProvider ? `${chipProvider}·${title}` : title).replace(/[\[\]]/gu, '') }
+  return { source: AGENT_SOURCE, ref: encodeAgentReference(reference), label: reference.label, appearance: 'session', clipboardText: formatAgentMention(reference) }
 }
 
 /**
@@ -1026,7 +1060,9 @@ export function withDisplayPolicy(
         }
         return present(previous)
       }
+      const timed = queryTimingEnabled() ? now() : undefined
       const all = await source.candidates(session, request)
+      if (timed !== undefined) reportQueryTiming({ source: source.name, query: request.query, totalMs: now() - timed, rows: all.length, aborted: request.signal.aborted })
       const cache = cacheCandidates(session, {
         query: request.query, quoted: request.quoted, position: request.position, drilled: request.drilled,
       }, all, (previous?.revision ?? 0) + 1)

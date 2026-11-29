@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { WebChatTokenClient } from '../src/web-chat-token.ts'
 import { OpenCliRunner } from '../src/opencli.ts'
+import { projectRemoteTurns } from '../src/sources/web-chat/index.ts'
+import deepseekFiles from './fixtures/web-chat/deepseek-history-files.json' with { type: 'json' }
 
 const scope = (provider: string, identity = 'account') => createHash('sha256').update(`${provider}\0${identity}`).digest('hex')
 const json = (body: unknown, status = 200) => Response.json(body, { status })
@@ -40,6 +45,48 @@ describe('web chat token transport', () => {
     })
     const rows = await new WebChatTokenClient('deepseek', 'synthetic-token', fetcher).run('detail', ['chat'], scope('deepseek'))
     expect(rows.map(row => [row.role, row.text, row.thinking])).toEqual([['user', 'question', ''], ['assistant', 'answer', 'plan\nmore']])
+  })
+
+  it('maps DeepSeek FILE fragments to downloadable attachment children', async () => {
+    const fetcher = vi.fn(async (input: URL | RequestInfo) => String(input).endsWith('/current')
+      ? json({ code: 0, data: { biz_data: { id: 'account' } } }) : json(deepseekFiles))
+    const rows = await new WebChatTokenClient('deepseek', 'synthetic-token', fetcher).run('detail', ['chat-1'], scope('deepseek'))
+    expect(rows.map(row => [row.role, row.text])).toEqual([['user', 'Summarize these'], ['assistant', 'summary']])
+    const turns = projectRemoteTurns(rows as never)
+    expect(turns[0]!.attachments).toEqual([
+      { attachmentId: 'file-image-0001', kind: 'image', name: 'photo.jpg', mimeType: 'image/jpeg', size: 226204, status: 'available',
+        locator: 'https://files.deepseeksvc.com/api/file?file_id=file-image-0001&state=SIGNED_A&ty=p&fmt=jpeg' },
+      { attachmentId: 'file-pdf-0002', kind: 'file', name: 'weekly-report.pdf', mimeType: 'application/pdf', size: 4004876, status: 'available',
+        locator: 'https://files.deepseeksvc.com/api/file?file_id=file-pdf-0002&state=SIGNED_B&ty=r' },
+      { attachmentId: 'file-failed-0003', kind: 'file', name: 'broken.docx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', size: 10, status: 'unavailable' },
+    ])
+    expect(turns[1]!.attachments).toBeUndefined()
+  })
+
+  it('downloads DeepSeek files from the file host without sending the token', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ds-file-'))
+    try {
+      const fetcher = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/current')) return json({ code: 0, data: { biz_data: { id: 'account' } } })
+        expect(url.origin).toBe('https://files.deepseeksvc.com')
+        expect(new Headers(init?.headers).has('Authorization')).toBe(false)
+        expect(init?.credentials).toBe('omit')
+        expect(init?.redirect).toBe('error')
+        return new Response('%PDF-1.7', { headers: { 'content-type': 'application/pdf' } })
+      })
+      const client = new WebChatTokenClient('deepseek', 'synthetic-token', fetcher)
+      const output = join(dir, 'report.pdf')
+      const locator = 'https://files.deepseeksvc.com/api/file?file_id=f&state=s&ty=r'
+      await expect(client.run('attachment', [locator, '--maxBytes', '100', '--output', output], scope('deepseek'))).resolves.toEqual([{ size: 8 }])
+      expect(await readFile(output, 'utf8')).toBe('%PDF-1.7')
+      // The file host is only an attachment origin; Kimi and other hosts stay refused.
+      await expect(new WebChatTokenClient('kimi', 'synthetic', vi.fn(async () => json({ id: 'account' })))
+        .run('attachment', [locator, '--maxBytes', '10', '--output', join(dir, 'x')], scope('kimi'))).rejects.toMatchObject({ code: 'OPENCLI_CONFIGURATION' })
+      await expect(client.run('attachment', ['https://files.deepseeksvc.com.evil.example/x', '--maxBytes', '10', '--output', join(dir, 'y')], scope('deepseek')))
+        .rejects.toMatchObject({ code: 'OPENCLI_CONFIGURATION' })
+    } finally { await rm(dir, { recursive: true, force: true }) }
   })
 
   it('reads Kimi paginated messages in chronological order without a browser', async () => {

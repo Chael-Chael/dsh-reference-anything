@@ -11,7 +11,9 @@ function serviceWith(enabledProviders: string[]) {
   Object.defineProperty(service, 'storeValue', { value: {
     settings: { enabledProviders, historyMode: 'offline-mirror' },
     list: (_query: string, provider: string | undefined, limit: number) => rows.filter(item => !provider || item.row.provider === provider).slice(0, limit),
+    listYielding: async (_query: string, provider: string | undefined, limit: number) => rows.filter(item => !provider || item.row.provider === provider).slice(0, limit),
     conversations: new Map(rows.map(item => [item.key, item.row])),
+    revisions: new Map(),
     read: async () => ({ body: { items: [] } }),
   }, configurable: true })
   return service
@@ -25,5 +27,12 @@ describe('web-chat provider switches', () => {
     expect(await service.search('', 'chatgpt', 10)).toEqual([])
     await expect(service.read({ source: 'web-chat', id: 'a' }, { limit: 1 })).rejects.toMatchObject({ code: 'SOURCE_DISABLED' })
     await expect(service.read({ source: 'web-chat', id: 'b' }, { limit: 1 })).resolves.toBeDefined()
+  })
+
+  it('catalogs only switched-on providers and says when no bodies are stored', async () => {
+    const service = serviceWith(['claude'])
+    const catalog = await service.catalog()
+    expect(catalog).toMatchObject({ complete: true, bodies: false })
+    expect(catalog.items.map(row => [row.uriId, row.matchedVia])).toEqual([['b', 'recent']])
   })
 })

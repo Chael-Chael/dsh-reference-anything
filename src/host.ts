@@ -8,6 +8,7 @@ import { memorySettings, type SourceSettingsHandle } from './settings.ts'
 import { referenceAnythingDomainSpec, settingsRecordSchema, type SettingsRecord } from './store/spec.ts'
 import { PACKAGE_NAME, PackageUpdateManager, type PackageUpdateResult, type PackageUpdateStatus } from './update.ts'
 import { ReferenceAnythingError } from './errors.ts'
+import { MENU_CATALOG_MAX, type ReferenceMenuCatalog, type ReferenceMenuItem, type ReferenceMenuSource } from './reference-source.ts'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type {} from './index.ts'
@@ -37,6 +38,31 @@ export class ReferenceAnythingRemote extends TypertRemoteService {
     signal.throwIfAborted()
     const references = this.ctx.get('references')
     return references ? [...new Set([...references.sourceIds(), ...references.settingsIds()])] : []
+  }
+
+  /**
+   * A source's whole `@` menu list, for sources built with `defineReferenceSource`.
+   * Metadata only: nothing here grants reading. A source without a catalog
+   * answers an empty, incomplete one so the menu falls back to {@link referenceSearch}.
+   */
+  async referenceCatalog(input: { source: string }, signal: AbortSignal): Promise<ReferenceMenuCatalog> {
+    const menu = this.menuOf(input.source)
+    if (!menu.catalog) return { items: [], complete: false }
+    const value = await menu.catalog(signal)
+    return { items: value.items.slice(0, MENU_CATALOG_MAX), complete: value.complete && value.items.length <= MENU_CATALOG_MAX }
+  }
+
+  /** One `@` menu search in a source; same rows as its `list`. */
+  async referenceSearch(input: { source: string; query: string; limit: number }, signal: AbortSignal): Promise<ReferenceMenuItem[]> {
+    const menu = this.menuOf(input.source)
+    if (!menu.search) return []
+    return [...await menu.search(input.query, Math.max(1, Math.min(100, input.limit)), signal)].slice(0, input.limit)
+  }
+
+  private menuOf(source: string): ReferenceMenuSource {
+    const menu = this.ctx.get('references')?.plugin(source)?.menu
+    if (!menu) throw new ReferenceAnythingError(`no loaded source ${JSON.stringify(source)} offers an @ menu`, 'SOURCE_UNKNOWN')
+    return menu
   }
 
   updateStatus(signal: AbortSignal): Promise<PackageUpdateStatus> { return this.packageUpdates.status(signal) }

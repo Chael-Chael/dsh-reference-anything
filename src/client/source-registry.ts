@@ -6,6 +6,7 @@
  * plugins add groups through the `referenceSources` client service.
  */
 import type { InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type { ReferenceMenuItem } from '../reference-source.ts'
 import type { PickerSourceOptions } from './source.ts'
 
 /** Built-in groups that read a Host source, with the plugin row that provides it. */
@@ -24,6 +25,22 @@ export function hostSourceLoaded(source: string | undefined, loaded: readonly st
   return source === undefined || loaded === undefined || loaded.includes(source)
 }
 
+/** The core's menu engine, handed to every group's `create`. */
+export interface ReferenceMenuQuery {
+  /**
+   * Rows of a Host source matching `query`, best first. The core caches the
+   * source's catalog and filters it locally, or runs a debounced search when
+   * the source has no complete catalog.
+   */
+  find(source: string, query: string, limit: number, signal: AbortSignal): Promise<readonly ReferenceMenuItem[]>
+}
+
+/** What a group's `create` receives: the user's limits and shortcuts, plus the core's menu engine. */
+export interface ReferenceGroupOptions extends PickerSourceOptions {
+  /** Absent on cores older than 0.6.0. */
+  readonly references?: ReferenceMenuQuery
+}
+
 /** An `@` group another plugin contributes. */
 export interface ReferenceGroup {
   /** Unique group id; also its key in the menu settings and its `id:` scope. */
@@ -37,7 +54,7 @@ export interface ReferenceGroup {
   /** Default `alias:` tokens that scope a query to this group. */
   readonly aliases?: readonly string[]
   /** Build the input-trigger source with the user's limits and shortcuts applied. */
-  create(options: PickerSourceOptions): InputTriggerSource
+  create(options: ReferenceGroupOptions): InputTriggerSource
 }
 
 /** Client service `referenceSources`. */
