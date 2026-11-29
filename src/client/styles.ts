@@ -198,10 +198,10 @@ body[data-ds-dark-theme] .dsh_ref_storage_header p{color:var(--dsw-alias-label-t
 .dsh_ref_cloud_cards,.dsh_ref_choice_grid{gap:10px}.dsh_ref_cloud_cards article,.dsh_ref_choice_grid>label,.dsh_ref_mount_visibility{border:.5px solid var(--dsh-ref-card-stroke);border-radius:var(--dsw-radius-xl,16px);background:var(--dsh-ref-card-fill)}
 .dsh_ref_storage{padding:16px 0}.dsh_ref_storage_header h3{font-size:14px;font-weight:400}.dsh_ref_storage_header p{font-size:12px;color:var(--dsw-alias-label-tertiary,#737780)}
 @media(max-width:640px){.dsh_ref_provider_grid{grid-template-columns:1fr}.dsh_ref_form_grid>label{grid-template-columns:1fr;gap:4px}.dsh_ref_form_grid>label>input,.dsh_ref_form_grid>label>select{grid-column:1;grid-row:3;width:100%;text-align:left}.dsh_ref_section_head,.dsh_ref_install{align-items:flex-start;flex-direction:column}.dsh_ref_picker_row{grid-template-columns:1fr auto}.dsh_ref_picker_limit{justify-content:flex-end}.dsh_ref_picker_order{grid-column:2}}
-/* The settings shell has no section-icon slot. Keep its native icon box and
-   project only our section's bundled logo into it. Blending removes the PNG's
-   white background on both light and dark settings surfaces. */
-[data-shortcut-modal="settings"] nav button[data-dsh-ref-settings-icon]>svg:first-child{display:none!important}
+/* Replace the shell's default glyph with our bundled logo. Older hosts render
+   the glyph as the button's first svg; 0.2.2+ wraps it in an aria-hidden icon
+   span (issue #17: the wrapped gear stayed beside our logo). */
+[data-shortcut-modal="settings"] nav button[data-dsh-ref-settings-icon]>:is(svg,span[aria-hidden="true"]):first-child{display:none!important}
 [data-shortcut-modal="settings"] nav button[data-dsh-ref-settings-icon]::before{content:"";width:16px;height:16px;flex:none;background:url("__REFERENCE_ANYTHING_MONO_LOGO_DATA_URI__") center/contain no-repeat;image-rendering:auto}
 body[data-ds-dark-theme] [data-shortcut-modal="settings"] nav button[data-dsh-ref-settings-icon]::before{filter:invert(1)}
 /* Typography contract: the legacy settings surface above contains several

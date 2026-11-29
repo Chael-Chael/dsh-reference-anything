@@ -190,6 +190,19 @@ describe('reference DOM customization', () => {
     expect(document.querySelector('[data-dsh-ref-settings-icon]')).toBeNull()
   })
 
+  it('hides the wrapped default settings glyph so only the logo remains (issue #17)', () => {
+    adoptStyles()
+    document.body.innerHTML = `<div data-shortcut-modal="settings"><nav>
+      <button><span aria-hidden="true"><svg id="gear"></svg></span><span id="label">引用万物</span></button>
+      <button><span aria-hidden="true"><svg id="other"></svg></span><span>插件</span></button>
+    </nav></div>`
+    const dispose = adoptSettingsIconProjection()
+    expect(getComputedStyle(document.getElementById('gear')!.parentElement!).display).toBe('none')
+    expect(getComputedStyle(document.getElementById('label')!).display).not.toBe('none')
+    expect(getComputedStyle(document.getElementById('other')!.parentElement!).display).not.toBe('none')
+    dispose()
+  })
+
   it('keeps @ menu and settings styles and scopes the Composer override to the icon slot', () => {
     adoptStyles()
     const text = document.getElementById('dsh-reference-anything-style')?.textContent ?? ''
