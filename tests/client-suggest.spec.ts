@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createCandidateRecall, draftKeywords, rankSuggestions, titleScore, type SuggestionCandidate } from '../src/client/suggest.ts'
+import { createCandidateRecall, draftKeywords, rankSuggestions, type SuggestionCandidate } from '../src/client/suggest.ts'
+import { EVAL_DRAFTS, EVAL_TITLES } from './fixtures/suggest-eval.ts'
 import { draftStoreOf, restoreDraftTracking } from '../src/client/draft-tracking.ts'
 import { localLocatorId } from '../src/local-locator.ts'
 import { agentRowInsert, conversationRowInsert, createConversationSource, createLocalAgentSource } from '../src/client/source.ts'
@@ -11,7 +12,7 @@ const row = (key: string, title: string, ageDays = 1): SuggestionCandidate => ({
   insert: { source: 'External conversations', ref: key, label: `ChatGPT·${title}`, appearance: 'session', clipboardText: '' },
 })
 
-describe('keywords and title score', () => {
+describe('keywords', () => {
   it('keeps meaningful Latin words and CJK bigrams, drops filler', () => {
     const keywords = draftKeywords('帮我把登录重构的方案 apply to the OAuth flow')
     expect(keywords.latin).toEqual(['apply', 'oauth', 'flow'])
@@ -21,10 +22,51 @@ describe('keywords and title score', () => {
     expect(keywords.cjk).not.toContain('的方')
   })
 
-  it('weights Latin words 2 and CJK bigrams 1', () => {
-    const keywords = draftKeywords('登录重构 oauth')
-    expect(titleScore('OAuth 登录重构方案', keywords)).toBe(2 + 3)
-    expect(titleScore('Unrelated', keywords)).toBe(0)
+  it('keeps words that hold a common character, short acronyms and words with digits', () => {
+    expect(draftKeywords('帮我看下会话上线的问题').cjk).toEqual(expect.arrayContaining(['会话', '上线']))
+    expect(draftKeywords('帮我看下会话上线的问题').cjk).not.toContain('问题')
+    expect(draftKeywords('ACP 接入 T3 的 UI').latin).toEqual(['acp', 't3', 'ui'])
+  })
+})
+
+describe('matching', () => {
+  it('matches whole words, not substrings', () => {
+    expect(rankSuggestions('run the test now', [row('a', 'latest release notes')], { now: NOW })).toEqual([])
+  })
+
+  it('waits for more than one term', () => {
+    expect(rankSuggestions('claude', [row('a', 'Claude Artifact'), row('b', 'dsh claude docs')], { now: NOW })).toEqual([])
+  })
+
+  it('needs two shared terms: one rare word alone is not enough', () => {
+    expect(rankSuggestions('codex rollout session', [row('a', 'Codex 应用开源情况')], { now: NOW })).toEqual([])
+  })
+
+  it('needs a rare shared term: a word most titles carry is not enough', () => {
+    const many = Array.from({ length: 60 }, (_, i) => row(`c${i}`, `claude note ${i}`))
+    expect(rankSuggestions('claude 换个思路', many, { now: NOW })).toEqual([])
+    expect(rankSuggestions('claude hooks 配置', [...many, row('hook-row', 'Claude Code hooks 配置')], { now: NOW }).map(item => item.key)).toEqual(['hook-row'])
+  })
+
+  it('drops a second pill far below the first', () => {
+    const ranked = rankSuggestions('ACP 接入 T3 的 UI 怎么做', [row('a', 'ACP 接入 T3 方案'), row('b', 'UI 动画曲线调整')], { now: NOW })
+    expect(ranked.map(item => item.key)).toEqual(['a'])
+  })
+})
+
+describe('labeled drafts (tests/fixtures/suggest-eval.ts)', () => {
+  const candidates = Object.entries(EVAL_TITLES).map(([key, title], index) => row(key, title, (index % 20) * 2))
+  const results = EVAL_DRAFTS.map(({ draft, expect: want }) => ({ draft, want, got: rankSuggestions(draft, candidates, { now: NOW }).map(item => item.key) }))
+
+  it('shows nothing where nothing fits', () => {
+    expect(results.filter(r => !r.want.length && r.got.length).map(r => r.draft)).toEqual([])
+  })
+
+  it('puts a labeled conversation first and shows no unlabeled pill', () => {
+    const positive = results.filter(r => r.want.length)
+    // Known misses: only one word is shared, which the two-term rule declines on purpose.
+    expect(positive.filter(r => !r.want.includes(r.got[0]!)).map(r => r.draft)).toEqual(['解释一下 transformer 的注意力机制', 'docker build 很慢怎么加速'])
+    expect(positive.flatMap(r => r.got.filter(key => !r.want.includes(key)).map(key => `${r.draft} → ${EVAL_TITLES[key]}`))).toEqual([])
   })
 })
 
@@ -68,6 +110,33 @@ describe('candidate recall', () => {
       expect((await recall.recall('k', [fast, slow], new AbortController().signal)).map(item => item.key)).toEqual(['a', 'b'])
       expect(slow).toHaveBeenCalledTimes(1)
     } finally { vi.useRealTimers() }
+  })
+
+  it('answers from stale rows at once and refreshes them behind the scenes', async () => {
+    let clock = 0
+    const recall = createCandidateRecall({ ttlMs: 1_000, timeoutMs: 50, now: () => clock })
+    let title = 'old'
+    const fetcher = vi.fn(async () => [row('a', title)])
+    await recall.recall('k', [fetcher], new AbortController().signal)
+    clock = 5_000
+    title = 'new'
+    const stale = await recall.recall('k', [fetcher], new AbortController().signal)
+    expect(stale.map(item => item.title)).toEqual(['old'])
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect((await recall.recall('k', [fetcher], new AbortController().signal)).map(item => item.title)).toEqual(['new'])
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('prefetch fills the cache once and leaves a fresh cache alone', async () => {
+    const recall = createCandidateRecall({ ttlMs: 10_000, now: () => 0 })
+    const fetcher = vi.fn(async () => [row('a', 'x')])
+    recall.prefetch('k', [fetcher])
+    recall.prefetch('k', [fetcher])
+    await new Promise(resolve => setTimeout(resolve, 0))
+    recall.prefetch('k', [fetcher])
+    expect((await recall.recall('k', [fetcher], new AbortController().signal)).map(item => item.key)).toEqual(['a'])
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
   it('hands the full rows to onLater once the slow source finishes, but not after an abort', async () => {

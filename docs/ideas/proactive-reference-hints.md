@@ -2,7 +2,7 @@
 
 2026-11-14 用户选定这两个方向，要求先写实施计划。第 5 节的问题已全部由用户确认，目标版本 0.6.0。
 
-> **当前状态（2026-11-29）**：A 空状态引导做完后已于 2026-11-18 按用户决定删除；B 推荐 pill 已实施、未提交，剩验收。实际做法与下文计划有出入，以[第 7 节](#7-实施状态2026-11-29-汇总)为准。
+> **当前状态（2026-11-29）**：A 空状态引导做完后已于 2026-11-18 按用户决定删除；B 推荐 pill 已实施并在 0f8b160 提交，剩验收。实际做法与下文计划有出入，以[第 7 节](#7-实施状态2026-11-29-汇总)为准。
 
 ## 1. 目标
 
@@ -105,7 +105,7 @@
 
 ## 7. 实施状态（2026-11-29 汇总）
 
-汇总自 2026-11-14～11-20 的几次开发会话（「插件用途和痛点讨论」「Pill 设计方案」）。改动都在工作区，**未提交**。
+汇总自 2026-11-14～11-20 的几次开发会话（「插件用途和痛点讨论」「Pill 设计方案」）。已在 0f8b160 提交。2026-11-29 按 design.md 修了悬停撑宽和键盘焦点环（见 checklist）。
 
 ### A. 空状态引导：已删除
 
@@ -117,11 +117,12 @@
 | --- | --- | --- |
 | 草稿跟踪 | 按计划步骤 1 | `src/client/draft-tracking.ts` |
 | 召回 | 与计划不同：不按关键词并行查 `remote.search`，而是拉每类最近 100 条元数据——网页会话用共用的会话目录（`catalog`，与 @ 查询提速 P2 同一份，见 [P2 记录](../development/tasks/instant-reference-query-p2.md)），本地 Agent 用 `agentSearch` 空查询——再在客户端打分。只用标题、来源、时间，不读正文 | `src/client/index.ts`（`suggesterFor`），`src/client/suggest.ts`（`createCandidateRecall`） |
-| 打分 | 英文 3 字母以上单词（去停用词）命中记 2，中文 2-gram（去虚词）命中记 1，阈值 2，加时间衰减；草稿去空白少于 4 字不查；最多 2 个 | `src/client/suggest.ts`（`rankSuggestions`） |
+| 打分 | 2026-11-29 改：草稿与标题同一套分词（英文按完整词、2 位以上、含字母，复数折叠；中文 2-gram，含助词或两个常用字的不要，另有停用 2-gram），按整词匹配不用子串；草稿少于 2 个词不推荐；标题至少共享 2 个词，且共享词在候选集上的 IDF 之和 ≥ 2.5（候选不足 50 条按 50 算）；第二个 pill 的相关度不低于第一名一半；时间衰减只调顺序。评测集 `tests/fixtures/suggest-eval.ts`（34 条，合成标题） | `src/client/suggest.ts`（`rankSuggestions`） |
 | 来源过滤 | 按计划步骤 6：只查 @ 菜单开着、且对应子插件已加载的分组，本地 Agent 再按 `enabledAgents` 过滤 | `src/client/index.ts` |
 | 渲染 | `conversation.input.dock` 一行 pill：来源图标 + 标题 + ×；关闭或已插入的 key 在本页面内不再推荐 | `src/client/suggestion-bar.tsx` |
 | 点击插入 | 与计划不同：没有新建 `suggestion-source.ts`。直接发出与 @ 菜单选中相同的 `slash/input-insert-reference` 事件，插入的 chip 与菜单一致（DSH 0.2.x 没有公开的插入 API，属于非稳定扩展点，见第 6 节风险） | `src/client/index.ts`（`insert`） |
 | 动画 | 2026-11-18 改用 transitions.dev 的曲线：入场上移 8px + 淡入 + 2px 模糊变清晰（350ms，`cubic-bezier(.22,1,.36,1)`），同时 0.94→1 轻弹（500ms，`cubic-bezier(.34,1.36,.64,1)`）；退场 180ms，`cubic-bezier(.4,0,.2,1)`；第二个 pill 延迟 50ms；系统开启减少动态效果时不播放 | `src/client/suggestion-bar.tsx` |
+| 时机（2026-11-29） | 每个按键都在本地排序（600 条标题热缓存 < 1 ms）；新 pill 等草稿停 120 ms 才出现，仍匹配的保留，不再匹配的立刻撤下；输入框挂载时预取候选；召回缓存过期后先用旧数据、后台刷新；入场动画改为 200 ms 上移淡入 + 300 ms 轻弹 | `src/client/suggestion-bar.tsx`（`SHOW_DELAY_MS`），`src/client/suggest.ts`（`createCandidateRecall.prefetch`） |
 | 测试 | `tests/client-suggest.spec.ts`（14 项）；typecheck 通过；已 build 并同步到测试 Web 与 Desktop | — |
 
 视觉方案稿在用户的 claude.ai Artifact「推荐 Pill 方案」：https://claude.ai/artifact/4Xa9N49w6ck4onFEgx1V5U（2026-11-15 更新；仓库内没有副本）。

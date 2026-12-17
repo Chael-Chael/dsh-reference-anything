@@ -7,8 +7,12 @@ import { AgentLogo, PickerSourceLogo, ProviderLogo } from './provider-icons.tsx'
 
 type T = TranslateNS<typeof REFERENCE_ANYTHING_NS>
 
-/** Wait this long after the last keystroke before looking anything up. */
-export const SUGGEST_DEBOUNCE_MS = 300
+/**
+ * Ranking is local and runs on every keystroke. Only a pill that is not on
+ * screen yet waits for this much quiet, so pills do not flash in and out
+ * mid-word; a pill that stops matching leaves at once.
+ */
+export const SHOW_DELAY_MS = 120
 /** How long a leaving pill plays its exit before it is removed. */
 const EXIT_MS = 180
 
@@ -21,6 +25,8 @@ export interface SuggestionBarProps {
   suggest(draft: string, skip: ReadonlySet<string>, signal: AbortSignal, onLater?: (next: readonly RankedSuggestion[]) => void): Promise<readonly RankedSuggestion[]>
   /** Insert the chip at the end of the draft; true when the composer applied it. */
   insert(candidate: SuggestionCandidate, draft: DraftSnapshot): boolean
+  /** Warm the candidate cache when the composer appears, so the first draft does not wait for a fetch. */
+  prefetch?(): void
   t: T
 }
 
@@ -37,7 +43,7 @@ function skipSet(sessionId: string): Set<string> {
  * whose titles match the draft. A pill inserts the same chip the `@` menu
  * would; nothing is read or sent until the user sends the message.
  */
-export function SuggestionBar({ sessionId, draft: draftStore, menu, suggest, insert, t }: SuggestionBarProps) {
+export function SuggestionBar({ sessionId, draft: draftStore, menu, suggest, insert, prefetch, t }: SuggestionBarProps) {
   const draft = useSyncExternalStore(draftStore.subscribe, draftStore.getSnapshot)
   const menuOpen = useSyncExternalStore(menu.subscribe, () => menu.getSnapshot().open)
   const [items, setItems] = useState<readonly RankedSuggestion[]>([])
@@ -45,16 +51,27 @@ export function SuggestionBar({ sessionId, draft: draftStore, menu, suggest, ins
   const latest = useRef(draft)
   latest.current = draft
 
+  useEffect(() => { prefetch?.() }, [prefetch])
+
   useEffect(() => {
     // An emptied draft (sent or cleared) drops the last round, so the next draft never flashes stale pills.
     if (!draft.text.trim()) { setItems([]); return }
     const controller = new AbortController()
-    const timer = setTimeout(() => {
-      const apply = (next: readonly RankedSuggestion[]) => { if (!controller.signal.aborted) setItems(next) }
-      suggest(draft.text, skipSet(sessionId), controller.signal, apply)
-        .then(next => { if (!controller.signal.aborted) setItems(next) })
-        .catch(() => { if (!controller.signal.aborted) setItems([]) })
-    }, SUGGEST_DEBOUNCE_MS)
+    const typedAt = performance.now()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const apply = (next: readonly RankedSuggestion[]) => {
+      if (controller.signal.aborted) return
+      // Pills still matching stay (in the new order); pills that stopped matching go now.
+      setItems(current => {
+        const kept = next.filter(item => current.some(shown => shown.key === item.key))
+        return kept.length === current.length && kept.every((item, index) => item.key === current[index]!.key) ? current : kept
+      })
+      clearTimeout(timer)
+      timer = setTimeout(() => { if (!controller.signal.aborted) setItems(next) }, Math.max(0, SHOW_DELAY_MS - (performance.now() - typedAt)))
+    }
+    suggest(draft.text, skipSet(sessionId), controller.signal, apply)
+      .then(apply)
+      .catch(() => { if (!controller.signal.aborted) setItems([]) })
     return () => { clearTimeout(timer); controller.abort() }
   }, [draft.text, sessionId, suggest])
 
@@ -148,7 +165,10 @@ export function relativeAge(updatedAt: number | undefined, now = Date.now(), loc
 // white band around them on the composer seat.
 const barStyle = {
   // flex: none — the dock is a column; letting it shrink cut the pills to a sliver.
-  display: 'flex', alignItems: 'center', gap: 8, alignSelf: 'flex-start', flex: 'none', maxWidth: '100%', minWidth: 0,
+  // The stack is wider than the composer card by the host's side clearance;
+  // inset by it so the pills line up with the card's left edge.
+  display: 'flex', alignItems: 'center', gap: 8, alignSelf: 'flex-start', flex: 'none', minWidth: 0,
+  marginInline: 'var(--dsh-composer-side-clearance, 16px)', maxWidth: 'calc(100% - 2 * var(--dsh-composer-side-clearance, 16px))',
   fontSize: 13, lineHeight: '20px',
 } as const
 const pillStyle = {
@@ -166,12 +186,13 @@ const PILL_CSS = `
 @keyframes ra-pill-rise { from { translate: 0 8px; opacity: 0; filter: blur(2px) } to { translate: 0 0; opacity: 1; filter: blur(0) } }
 @keyframes ra-pill-pop { from { scale: .94 } to { scale: 1 } }
 [data-reference-anything-suggestions] .ra-pill { transform-origin: left center;
-  animation: ra-pill-rise .35s ${EASE_OUT} both, ra-pill-pop .5s ${SPRING} both }
+  animation: ra-pill-rise .2s ${EASE_OUT} both, ra-pill-pop .3s ${SPRING} both }
 [data-reference-anything-suggestions] .ra-pill:nth-child(3) { animation-delay: .05s }
 [data-reference-anything-suggestions] .ra-pill-out { animation: none; opacity: 0; translate: 0 4px; scale: .97; filter: blur(2px); pointer-events: none;
   transition: opacity ${EXIT_MS}ms ${EASE_CLOSE}, translate ${EXIT_MS}ms ${EASE_CLOSE}, scale ${EXIT_MS}ms ${EASE_CLOSE}, filter ${EXIT_MS}ms ${EASE_CLOSE} }
-[data-reference-anything-suggestions] .ra-pill > button { transition: width .3s ${SPRING}, margin .3s ${SPRING}, opacity .15s ease-in-out, scale .15s ${EASE_CLOSE} }
+[data-reference-anything-suggestions] .ra-pill > button { transition: opacity .15s ease-in-out, scale .15s ${EASE_CLOSE} }
 [data-reference-anything-suggestions] .ra-pill:active > button:first-child { scale: .97 }
+[data-reference-anything-suggestions] .ra-pill > button:focus-visible { outline: var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4176e6)); outline-offset: -2px }
 @media (prefers-reduced-motion: reduce) { [data-reference-anything-suggestions] .ra-pill, [data-reference-anything-suggestions] .ra-pill > button { animation: none; transition: none; filter: none } }
 `
 const pillActiveStyle = { boxShadow: 'inset 0 0 0 0.5px var(--dsw-alias-border-l2)' } as const
@@ -186,5 +207,6 @@ const closeStyle = {
   flex: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, margin: '0 4px 0 2px', padding: 0,
   border: 0, borderRadius: 8, background: 'transparent', color: 'var(--dsw-alias-label-tertiary)', cursor: 'pointer',
 } as const
-// Hidden but still in the tab order, so keyboard users reach it (focus shows it).
-const closeHiddenStyle = { opacity: 0, width: 0, margin: '0 8px 0 0', overflow: 'hidden' } as const
+// Invisible but keeps its slot, so hover never widens the pill (design.md:
+// hover changes no size). Still in the tab order; focus shows it.
+const closeHiddenStyle = { opacity: 0 } as const

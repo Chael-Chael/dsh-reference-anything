@@ -743,34 +743,40 @@ export function apply(ctx: ClientContext): void {
   // the @ groups do; only list metadata is fetched, never a body.
   const recall = createCandidateRecall()
   const suggesters = new Map<string, SuggestionBarProps['suggest']>()
+  /** Which sources feed the pills right now, and the cache key for that set; undefined when none is live. */
+  const candidateSources = (sessionId: string): { key: string; fetchers: CandidateFetcher[] } | undefined => {
+    const current = remote
+    if (!current) return undefined
+    const { settings, loadedSources } = scope.getSnapshot()
+    const picker = settings.picker ?? defaultPickerSettings()
+    const live = (group: PickerSource) => picker[group].enabled && hostSourceLoaded(HOST_GROUPS[group]?.source, loadedSources)
+    const fetchers: CandidateFetcher[] = []
+    if (live('conversations')) fetchers.push(async fetchSignal => {
+      const enabled = new Set(settings.enabledProviders)
+      const catalog = await conversationCatalog(fetchSignal)
+      const recent = catalog ? catalog.items.slice(0, 100) : unwrap(await current.search({ query: '', limit: 100 }, fetchSignal))
+      return recent.filter(row => enabled.has(row.provider)).map(row => {
+        const insert = conversationRowInsert(row)
+        return { key: `chat:${row.uriId}`, title: row.title.trim() || 'Untitled', sourceLabel: insert.label.split('·')[0]!, logo: { provider: row.provider }, updatedAt: Date.parse(row.updatedAt), insert }
+      })
+    })
+    if (live('agents')) fetchers.push(async fetchSignal => filterAgentCandidates(unwrap(await current.agentSearch(sessionId, { query: '', limit: 100 }, fetchSignal)), settings.enabledAgents)
+      .flatMap(row => {
+        const insert = agentRowInsert(row)
+        return insert ? [{ key: `agent:${row.referenceId ?? row.id}`, title: row.label.trim() || 'Untitled', sourceLabel: row.provider || row.kind, ...((ALL_LOCAL_AGENTS as readonly string[]).includes(row.kind) ? { logo: { agent: row.kind as LocalAgent } } : {}), ...(row.updatedAt === undefined ? {} : { updatedAt: row.updatedAt }), insert }] : []
+      }))
+    if (!fetchers.length) return undefined
+    return { key: JSON.stringify([sessionId, live('conversations'), live('agents'), settings.enabledProviders, settings.enabledAgents]), fetchers }
+  }
   const suggesterFor = (sessionId: string): SuggestionBarProps['suggest'] => {
     const known = suggesters.get(sessionId)
     if (known) return known
     const suggest: SuggestionBarProps['suggest'] = async (draft, skip, signal, onLater) => {
-      const current = remote
-      if (!current || draft.replace(/\s+/gu, '').length < MIN_DRAFT_CHARS) return []
-      const { settings, loadedSources } = scope.getSnapshot()
-      const picker = settings.picker ?? defaultPickerSettings()
-      const live = (group: PickerSource) => picker[group].enabled && hostSourceLoaded(HOST_GROUPS[group]?.source, loadedSources)
-      const fetchers: CandidateFetcher[] = []
-      if (live('conversations')) fetchers.push(async fetchSignal => {
-        const enabled = new Set(settings.enabledProviders)
-        const catalog = await conversationCatalog(fetchSignal)
-        const recent = catalog ? catalog.items.slice(0, 100) : unwrap(await current.search({ query: '', limit: 100 }, fetchSignal))
-        return recent.filter(row => enabled.has(row.provider)).map(row => {
-          const insert = conversationRowInsert(row)
-          return { key: `chat:${row.uriId}`, title: row.title.trim() || 'Untitled', sourceLabel: insert.label.split('·')[0]!, logo: { provider: row.provider }, updatedAt: Date.parse(row.updatedAt), insert }
-        })
-      })
-      if (live('agents')) fetchers.push(async fetchSignal => filterAgentCandidates(unwrap(await current.agentSearch(sessionId, { query: '', limit: 100 }, fetchSignal)), settings.enabledAgents)
-        .flatMap(row => {
-          const insert = agentRowInsert(row)
-          return insert ? [{ key: `agent:${row.referenceId ?? row.id}`, title: row.label.trim() || 'Untitled', sourceLabel: row.provider || row.kind, ...((ALL_LOCAL_AGENTS as readonly string[]).includes(row.kind) ? { logo: { agent: row.kind as LocalAgent } } : {}), ...(row.updatedAt === undefined ? {} : { updatedAt: row.updatedAt }), insert }] : []
-        }))
-      if (!fetchers.length) return []
-      const key = JSON.stringify([sessionId, live('conversations'), live('agents'), settings.enabledProviders, settings.enabledAgents])
+      if (draft.replace(/\s+/gu, '').length < MIN_DRAFT_CHARS) return []
+      const sources = candidateSources(sessionId)
+      if (!sources) return []
       const rank = (rows: readonly SuggestionCandidate[]) => rankSuggestions(draft, rows, { now: Date.now(), skip })
-      return rank(await recall.recall(key, fetchers, signal, onLater && (rows => onLater(rank(rows)))))
+      return rank(await recall.recall(sources.key, sources.fetchers, signal, onLater && (rows => onLater(rank(rows)))))
     }
     suggesters.set(sessionId, suggest)
     return suggest
@@ -786,12 +792,11 @@ export function apply(ctx: ClientContext): void {
       const controller = inputTriggers.sessionOf(actx)
       return {
         sessionId: String(sessionId), draft: draftStoreOf(controller), menu: controller.menu, suggest: suggesterFor(String(sessionId)), t,
+        prefetch: () => { const sources = candidateSources(String(sessionId)); if (sources) recall.prefetch(sources.key, sources.fetchers) },
         // shortcut: the same scoped event the trigger controller fires for a menu pick; DSH 0.2.x has no public insert API.
         insert: (candidate, draft) => {
           const end = draft.text.length
-          const applied = actx.bail(actx, 'slash/input-insert-reference', { reference: candidate.insert, span: { start: end, end, draftRev: draft.draftRev } }) === true
-          if (applied) recall.clear()
-          return applied
+          return actx.bail(actx, 'slash/input-insert-reference', { reference: candidate.insert, span: { start: end, end, draftRev: draft.draftRev } }) === true
         },
       } satisfies Omit<SuggestionBarProps, 'insert'> & { insert: SuggestionBarProps['insert'] }
     },
