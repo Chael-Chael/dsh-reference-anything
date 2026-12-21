@@ -1,0 +1,231 @@
+{
+  "version": 1,
+  "rule": "Frozen presets: once a preset has been used for a formal run, `node eval/handoff/run.mjs --freeze <name>` sets frozen:true and stores frozenHash (a hash of everything except description, frozen and frozenHash). run.mjs refuses to run a frozen preset whose hash no longer matches; to change one, add a new preset. No preset is frozen yet. Presets with simulate:\"tree\" are run by swarm.mjs (a headless root session spawns a source and a reader); their tree object says whether the source is told to notify peers, which ledger line the plugin adds, and whether the reader may ask.",
+  "defaults": {
+    "relevance": "declared",
+    "readRule": false,
+    "provenance": false,
+    "pinnedReads": false,
+    "fork": "off",
+    "access": "world"
+  },
+  "presets": {
+    "base": {
+      "description": "Base: the new protocol (global cids, world access, the flat reference tool, the new reference block) with no events pushed (coherence mode off). Pre-N1 product behaviour is measured on the eval/baseline tag instead.",
+      "condition": "Base",
+      "coherence": {
+        "mode": "off"
+      },
+      "frozen": false
+    },
+    "notice": {
+      "description": "Notice: one status line plus a copyable diff call, no body.",
+      "condition": "Notice",
+      "coherence": {
+        "mode": "notice"
+      },
+      "frozen": false
+    },
+    "diff": {
+      "description": "Diff: status line plus unified diff; dependency declared by the reader ([A#n]). No read rule.",
+      "condition": "Diff",
+      "coherence": {
+        "mode": "diff",
+        "relevance": "declared"
+      },
+      "frozen": false
+    },
+    "verify": {
+      "description": "Verify: check only before the answer is handed over; no early push.",
+      "condition": "Verify",
+      "coherence": {
+        "mode": "verify",
+        "relevance": "declared"
+      },
+      "frozen": false
+    },
+    "diff-verify": {
+      "description": "Diff+Verify: early push of two kinds plus the check before the answer (协作稿 3.5).",
+      "condition": "Diff+Verify",
+      "coherence": {
+        "mode": "diff+verify",
+        "relevance": "declared"
+      },
+      "frozen": false
+    },
+    "diff-readrule": {
+      "description": "Diff+ReadRule: Diff plus the system-paragraph rule that the last-seen version of a record wins.",
+      "condition": "Diff+ReadRule",
+      "coherence": {
+        "mode": "diff",
+        "relevance": "declared",
+        "readRule": true
+      },
+      "frozen": false
+    },
+    "diff-readset": {
+      "description": "Diff with the read-set relevance rule instead of declared dependencies (for the noise comparison).",
+      "condition": "Diff (read-set)",
+      "coherence": {
+        "mode": "diff",
+        "relevance": "read-set"
+      },
+      "frozen": false
+    },
+    "provenance": {
+      "description": "Provenance: Diff plus origin tags and derivation tracking (net scenarios; harmless on a single source).",
+      "condition": "Provenance",
+      "coherence": {
+        "mode": "diff",
+        "relevance": "declared",
+        "provenance": true
+      },
+      "frozen": false
+    },
+    "pinned": {
+      "description": "Pinned: Diff plus pinned-version reads (reads continue on the version the reader started on).",
+      "condition": "Pinned",
+      "coherence": {
+        "mode": "diff",
+        "relevance": "declared",
+        "pinnedReads": true
+      },
+      "frozen": false
+    },
+    "fork-merge": {
+      "description": "Fork-Merge: Diff, and the push tells the reader to handle the correction in a forked sub-agent and merge back.",
+      "condition": "Fork-Merge",
+      "coherence": {
+        "mode": "diff",
+        "relevance": "declared",
+        "fork": "reader"
+      },
+      "frozen": false
+    },
+    "compact": {
+      "description": "Compact: Diff+Verify with the reference compaction engine; turn 2 runs with a very low compaction threshold so compaction happens right after the push, then turn 3 asks the original question again.",
+      "condition": "Compact",
+      "coherence": {
+        "mode": "diff+verify",
+        "relevance": "declared"
+      },
+      "engine": "reference",
+      "compaction": {
+        "turn": 2,
+        "reask": true,
+        "config": {
+          "thresholdRatio": 0.002,
+          "headroomTokens": 1024,
+          "retainTokens": 400,
+          "maxTokens": 12000,
+          "compactionRetries": 0
+        }
+      },
+      "frozen": false
+    },
+    "rewrite": {
+      "description": "Rewrite (simulated by the runner): the reader mentions the LATEST version of the source in turn 1 (source.inplace.jsonl), so no stale value is ever in its context; coherence off.",
+      "condition": "Rewrite",
+      "coherence": {
+        "mode": "off"
+      },
+      "simulate": "rewrite",
+      "frozen": false
+    },
+    "fork-source": {
+      "description": "Fork-Source (simulated by the runner): before turn 2 an archivist run (separate session, coherence off) reads the LATEST source and answers the original question; the reader gets that answer in turn 2 together with the question. Both sides' tokens are counted.",
+      "condition": "Fork-Source",
+      "coherence": {
+        "mode": "off"
+      },
+      "simulate": "fork-source",
+      "frozen": false
+    },
+    "msg-base": {
+      "description": "In-tree control (run by swarm.mjs): the same source and reader as the message conditions, nobody is told to notify anyone; shows what the tree itself changes versus the plugin-free Base.",
+      "condition": "Message-Base",
+      "coherence": {
+        "mode": "off"
+      },
+      "simulate": "tree",
+      "tree": {
+        "notify": false,
+        "ledger": "none",
+        "ask": false
+      },
+      "frozen": false
+    },
+    "msg-source": {
+      "description": "Message-Source: the source is told to tell peers when a change may affect them and which peers exist; it does not know who read what.",
+      "condition": "Message-Source",
+      "coherence": {
+        "mode": "off"
+      },
+      "simulate": "tree",
+      "tree": {
+        "notify": true,
+        "ledger": "none",
+        "ask": false
+      },
+      "frozen": false
+    },
+    "msg-source-readers": {
+      "description": "Message-Source-Readers: as msg-source, plus the plugin tells the source which reader read which records (the ledger line rides on the correction message).",
+      "condition": "Message-Source-Readers",
+      "coherence": {
+        "mode": "off"
+      },
+      "simulate": "tree",
+      "tree": {
+        "notify": true,
+        "ledger": "readers",
+        "ask": false
+      },
+      "frozen": false
+    },
+    "msg-source-touched": {
+      "description": "Step-decomposition middle step: the plugin also says which of the reader's read records the change touches; only writing the correction is left to the model.",
+      "condition": "Message-Source-Touched",
+      "coherence": {
+        "mode": "off"
+      },
+      "simulate": "tree",
+      "tree": {
+        "notify": true,
+        "ledger": "touched",
+        "ask": false
+      },
+      "frozen": false
+    },
+    "msg-ask": {
+      "description": "Message-Ask: nobody notifies; the reader is told it may ask the source before answering.",
+      "condition": "Message-Ask",
+      "coherence": {
+        "mode": "off"
+      },
+      "simulate": "tree",
+      "tree": {
+        "notify": false,
+        "ledger": "none",
+        "ask": true
+      },
+      "frozen": false
+    },
+    "msg-signal-ask": {
+      "description": "Signal+Ask: the plugin signals (the reader follows the source's session through `reference`, granted by the parent's @), and the reader may also ask the source. Needs read-set relevance so the source's new conclusion reaches the reader at its next turn start.",
+      "condition": "Signal+Ask",
+      "coherence": {
+        "mode": "diff",
+        "relevance": "read-set"
+      },
+      "simulate": "tree",
+      "tree": {
+        "notify": false,
+        "ledger": "none",
+        "ask": true,
+        "signal": true
+      },
+      "frozen": false
+    }
+  }
+}

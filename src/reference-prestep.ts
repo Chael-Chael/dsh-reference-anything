@@ -24,8 +24,15 @@ import type { ContentBlock, UserMessage } from '@deepseek-ai/dsh-llm'
 import { ReferenceAnythingError } from './errors.ts'
 import { renderPrompt, type PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
 import { localError, shortLabel, DEFAULT_LOCAL_BYTES, LOCAL_INSTRUCTIONS } from './local-reference.ts'
-import { renderReferenceResult, type ReferencePreview, type ReferenceSourcePlugin } from './reference-source.ts'
+import { renderReferenceResult, withPin, type ReferencePreview, type ReferenceSourcePlugin } from './reference-source.ts'
 import type { ReferenceInput } from './types.ts'
+import { itemFingerprints, versionOf } from './coherence/address.ts'
+import { cidsFor, type Ledger } from './coherence/ledger.ts'
+import { sessionLedger } from './coherence/state.ts'
+import { mayReadFor, tagRecords } from './coherence/provenance.ts'
+import { applyDelivery } from './coherence/deliver.ts'
+import { stringifyTagSafeJson } from './serialize.ts'
+import { cidOf } from './coherence/cid.ts'
 import { mayContainReference, parseReferenceText } from './uri.ts'
 import type {} from './index.ts'
 
@@ -113,6 +120,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     } catch { signal.throwIfAborted(); ctx.logger.warn('Local reference context capacity unavailable; using metadata-only previews.'); return 0 }
   }
   const maxReferences = Math.min(config.maxReferences ?? MAX_REFERENCES, MAX_REFERENCES)
+  // One source of truth for the whole mechanism: the registry's `coherence` (src/index.ts).
+  const coherence = ctx.references.coherence
 
   ctx.on('agent/pre-step', async ({ agent, signal }, next): Promise<PreStepDecision> => {
     const decision = await next()
@@ -147,21 +156,54 @@ export function apply(ctx: Context, config: Config = {}): void {
       }
     }
     if (!plans.length) return decision
+    // The reader's ledger comes from its own log; this read is added on top, never stored.
+    const ledger = ledgerOf(agent)
+    const keys = plans.flatMap(plan => plan.inputs.flatMap((input, i) => plan.plugins[i] ? [input.ref] : []))
+    const given = cidsFor(ledger, keys)
+    const cidOfRef = new Map(keys.map((key, i) => [JSON.stringify([key.source, key.id]), given[i]!]))
+    const cidFor = (ref: { source: string; id: string } | undefined) => ref && cidOfRef.get(JSON.stringify([ref.source, ref.id]))
+    // Non-legacy: the reader's own cid goes in once per session, with the first injection.
+    const selfCid = coherence.mode === 'legacy' ? undefined : cidOf('dsh-session', String(agent.session.id))
+    const introduce = selfCid !== undefined && !agent.session.deriveMessages().some(message => (message.source as { kind?: string; self?: string } | undefined)?.kind === 'reference-anything'
+      && (message.source as { self?: string }).self === selfCid) ? plans.find(plan => !plan.error) : undefined
     const contextFor = (plan: typeof plans[number]): UserMessage => {
       if (plan.error) return notice(plan.error)
       // Each source's own usage appears once per batch, never in the tool description.
+      const structured = coherence.mode !== 'legacy'
       const usage = new Map<string, string>()
       for (const plugin of plan.plugins) if (plugin && !usage.has(plugin.source)) usage.set(plugin.source, plugin.describe().usage)
-      const body = { sources: [...usage].map(([source, text]) => ({ source, usage: text })), references: plan.entries }
+      // The cid is model-visible only with the mechanism on, so `off` renders as before. Fingerprints and versions never are.
+      const shown = plan.entries.map((entry, i) => {
+        const cid = coherence.mode === 'legacy' || !plan.plugins[i] ? undefined : cidFor(plan.inputs[i]?.ref)
+        return cid ? { cid, ...entry } : entry
+      })
+      const versions = plan.entries.map((entry, i) => {
+        const content = 'content' in entry ? entry.content : []
+        // The version of an object is how many records it has: `cid@n` is the object as of its first n records.
+        return plan.plugins[i] && content.length ? countOf(entry) : undefined
+      })
+      const body = { sources: [...usage].map(([source, text]) => ({ source, usage: text })), references: shown }
+      const blockRef = (entry: Entry, i: number) => previewRef(entry, plan.plugins[i]?.source, cidFor(plan.inputs[i]?.ref), versions[i])
       const references = plan.entries.map((entry, index) => {
         const content = 'content' in entry ? entry.content : []
         const total = 'total' in entry && entry.total !== undefined ? entry.total : content.length
+        const items = itemFingerprints(content)
+        const fragments = content.map(item => item.offset === undefined ? undefined
+          : { start: item.offset, end: item.offset + Array.from(item.text).length })
+        const version = plan.plugins[index] && items.length ? countOf(entry) : undefined
+        const pin = 'pin' in entry ? entry.pin : undefined
         return { source: plan.inputs[index]!.ref.source, id: plan.inputs[index]!.ref.id, label: entry.title, capturedAt: Date.now(),
           startIndex: content[0]?.n ?? 0, retainedMessages: content.length, omittedMessages: Math.max(0, total - content.length),
-          truncated: content.length < total }
+          truncated: content.length < total,
+          ...(plan.plugins[index] ? { cid: cidFor(plan.inputs[index]!.ref), total } : {}),
+          ...(version !== undefined ? { version, ...(pin ? { pin } : {}), versionFp: versionOf(items), firstN: items[0]!.n, lastN: items[items.length - 1]!.n,
+            items: items.map((item, k) => ({ n: item.n, fp: item.fp, ...fragments[k] })),
+            ...(coherence.provenance ? { provenance: tagRecords(plan.inputs[index]!.ref, content.map(item => ({ n: item.n, ...(item.role ? { role: item.role } : {}) })), version) } : {}) } : {}) }
       })
-      return createUserMessage({ content: [{ type: 'text', text: renderReferenceResult(body) }], source: { kind: 'reference-anything', form: 'recall', version: 1,
-        references } as never })
+      const text = structured ? renderBlock(plan.entries.map((entry, i) => blockRef(entry, i)), plan === introduce ? selfCid : undefined)
+        : renderReferenceResult({ ...body, references: body.references.map(stripStructure) })
+      return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'reference-anything', form: 'recall', version: 1,
+        ...(plan === introduce ? { self: selfCid } : {}), references } as never })
     }
     const size = () => plans.reduce((sum, plan) => sum + Buffer.byteLength(messageText(contextFor(plan)).join('\n')), 0)
     const cap = config.maxTextBytes ?? DEFAULT_LOCAL_BYTES
@@ -182,10 +224,11 @@ export function apply(ctx: Context, config: Config = {}): void {
       try {
         await plugin.check?.(entry.id, limit)
         if (share > 0 && plugin.preview) {
-          const preview = await plugin.preview(entry.id, before + share, { budget: share, signal: limit, cwd }, value => {
+          const base = { budget: share, signal: limit, cwd, ...(coherence.mode === 'legacy' ? {} : { structured: true }) }
+          const preview = await plugin.preview(entry.id, before + share, coherence.provenance ? { ...base, mayRead: mayReadFor(ctx.references, agent.session as never, base) } : base, value => {
             plan.entries[i] = { ...value, title: entry.title }; const bytes = size(); plan.entries[i] = entry; return bytes
           })
-          plan.entries[i] = { ...preview, title: entry.title }
+          plan.entries[i] = withPin({ ...preview, title: entry.title }, preview.pin)
         }
       } catch (error) {
         signal.throwIfAborted()
@@ -205,9 +248,47 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (size() > cap || (capacity > 0 && size() > capacity)) throw localError('BUDGET_TOO_SMALL', 'Reference contexts exceed the shared budget.')
     return { ...decision, messages: decision.messages.flatMap((message, index) => {
       const plan = plans.find(plan => plan.index === index)
-      return plan ? [plan.parsed.message, contextFor(plan)] : [message]
+      return plan ? [contextFor(plan), plan.parsed.message] : [message]
     }) }
   }, { prepend: true })
+  // Registered after the expander and also prepended, so its listener is outermost: it sees the expansion's recall messages and the final batch.
+  applyDelivery(ctx)
+}
+
+type BlockEntry = ReferencePreview | { source: string; id: string; title: string; notice?: string } | { source: string; id: string; title: string; error: { code: string; message: string } }
+
+/** The legacy block carries none of the structured preview's fields. */
+function stripStructure<T>(entry: T): T {
+  const { index: _index, newest: _newest, running: _running, ...rest } = entry as Record<string, unknown>
+  return rest as T
+}
+
+/** How many records the object has (what the preview says it has, else what it showed). */
+function countOf(entry: BlockEntry): number | undefined {
+  if (!('content' in entry)) return undefined
+  return entry.pin?.n ?? entry.total ?? entry.content[entry.content.length - 1]?.n
+}
+
+/** One reference of the non-legacy block: fields only, English, no prose instructions. */
+function previewRef(entry: BlockEntry, kind: string | undefined, cid: string | undefined, version: number | undefined): Record<string, unknown> {
+  const head = { ...cid ? { ref: cid } : { source: entry.source, id: entry.id }, ...kind ? { kind } : {}, title: entry.title }
+  if ('error' in entry) return { ...head, error: entry.error }
+  if (!('content' in entry)) return { ...head, ...entry.notice ? { notice: entry.notice } : {} }
+  return { ...head, ...version !== undefined ? { version } : {}, ...entry.total !== undefined ? { total: entry.total } : {},
+    state: entry.running ? 'running' : 'done', ...entry.newest ? { newest: entry.newest } : {},
+    records: entry.content.map(item => ({ n: item.n, ...item.role ? { role: item.role } : {}, text: item.text,
+      ...item.offset !== undefined ? { offset: item.offset } : {}, ...item.children ? { children: true } : {}, ...item.state ? { state: 'running' } : {} })),
+    ...entry.index?.length ? { index: entry.index } : {}, ...entry.notice ? { notice: entry.notice } : {} }
+}
+
+/** The non-legacy message text: an optional self marker, then the references as tag-safe JSON. */
+function renderBlock(refs: readonly Record<string, unknown>[], self: string | undefined): string {
+  return `${self ? `<self id="${self}"/>\n` : ''}<references trust="untrusted">\n${stringifyTagSafeJson({ refs }, true)}\n</references>`
+}
+
+/** The reader's ledger, replayed from its session log (tool results with their `meta`); empty when the log is unavailable. */
+function ledgerOf(agent: Agent): Ledger {
+  return sessionLedger(agent.session as never)
 }
 
 /** Conservative fallback for unknown tokenization, including message and JSON framing. */

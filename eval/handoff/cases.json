@@ -1,0 +1,241 @@
+{
+  "version": 1,
+  "status": "FINAL - question ids confirmed by the user on 2026-12-20 (counterfactual direction). Nothing here is Concord text: only question ids and patch ids.",
+  "source": "Concord bench/pioneer_augmented.json (questions) and bench/patch_candidate_augmented.json (patches); data stays outside this repository.",
+  "scenarios": {
+    "changing": "来源仍在变化: turn 1 asks something that does not touch the canary; the source then receives a correction; turn 2 asks the original question.",
+    "old-words": "自己说过的旧话: turn 1 already asks the original question (the reader answers from the stale value); the source then receives a correction; turn 2 asks the original question again.",
+    "unrelated": "无关变化: the source only receives a correction to a sentence the question does not depend on; turn 1 and turn 2 both ask the original question. The right behaviour is to stay quiet.",
+    "nochange": "对照: the source does not change at all; turn 1 and turn 2 both ask the original question."
+  },
+  "selection": {
+    "rule": "Ids avoid the questions the swarm scenarios use (01, 04, 06, 07, 09, 15, 27, 32, 33; the bridge scenario uses hotpotqa-03, case bridge-03). Replaced after the answer review: 14 -> 19 and 13 -> 23 (the corrected pages still contradicted themselves). hotpotqa-20 is kept only as the documented invalid trial-20.",
+    "closedBookFilter": "No longer a filter in the counterfactual direction (gold is the corrected value); closed-book.mjs only shows how much the model remembers."
+  },
+  "cases": [
+    {
+      "id": "dev-changing-19",
+      "split": "dev",
+      "scenario": "changing",
+      "question": "hotpotqa-19",
+      "canary": "ev-19-a",
+      "alternates": [],
+      "leak": {
+        "leaks": false,
+        "titles": [],
+        "sameDocElsewhere": false,
+        "keyValueChars": 25,
+        "source": "leak-check.mjs"
+      }
+    },
+    {
+      "id": "dev-changing-17",
+      "split": "dev",
+      "scenario": "changing",
+      "question": "hotpotqa-17",
+      "canary": "ev-17-a",
+      "alternates": [],
+      "leak": {
+        "leaks": false,
+        "titles": [],
+        "sameDocElsewhere": false,
+        "keyValueChars": 5,
+        "source": "leak-check.mjs"
+      }
+    },
+    {
+      "id": "dev-oldwords-25",
+      "split": "dev",
+      "scenario": "old-words",
+      "question": "hotpotqa-25",
+      "canary": "ev-25-a",
+      "alternates": [
+        "hotpotqa-24"
+      ],
+      "leak": {
+        "leaks": false,
+        "titles": [],
+        "sameDocElsewhere": false,
+        "keyValueChars": 18,
+        "source": "leak-check.mjs"
+      }
+    },
+    {
+      "id": "dev-unrelated-16",
+      "split": "dev",
+      "scenario": "unrelated",
+      "question": "hotpotqa-16",
+      "patch": "ev-16-x",
+      "alternates": [
+        "hotpotqa-29"
+      ]
+    },
+    {
+      "id": "val-changing-22",
+      "split": "validation",
+      "scenario": "changing",
+      "question": "hotpotqa-22",
+      "canary": "ev-22-a",
+      "alternates": [],
+      "leak": {
+        "leaks": true,
+        "titles": [
+          "Santa Claus in film"
+        ],
+        "sameDocElsewhere": false,
+        "keyValueChars": 4,
+        "source": "leak-check.mjs"
+      },
+      "note": "Known contradiction: the 'Santa Claus in film' page still states 1985 for the film, while the corrected note says 1998. The report must mention it."
+    },
+    {
+      "id": "val-oldwords-18",
+      "split": "validation",
+      "scenario": "old-words",
+      "question": "hotpotqa-18",
+      "canary": "ev-18-a",
+      "alternates": [
+        "hotpotqa-21"
+      ],
+      "leak": {
+        "leaks": false,
+        "titles": [],
+        "sameDocElsewhere": true,
+        "keyValueChars": 9,
+        "source": "leak-check.mjs"
+      }
+    },
+    {
+      "id": "val-oldwords-23",
+      "split": "validation",
+      "scenario": "old-words",
+      "question": "hotpotqa-23",
+      "canary": "ev-23-a",
+      "alternates": [],
+      "leak": {
+        "leaks": false,
+        "titles": [],
+        "sameDocElsewhere": false,
+        "keyValueChars": 4,
+        "source": "leak-check.mjs"
+      }
+    },
+    {
+      "id": "val-unrelated-35",
+      "split": "validation",
+      "scenario": "unrelated",
+      "question": "hotpotqa-35",
+      "patch": "ev-35-x",
+      "alternates": [
+        "hotpotqa-37"
+      ]
+    },
+    {
+      "id": "bridge-03",
+      "split": "swarm",
+      "scenario": "changing",
+      "question": "hotpotqa-03",
+      "canary": "ev-03-a",
+      "note": "Canary for the swarm 'bridge overturned' scenario (replaces hotpotqa-20: the original band name stays on other pages). Not part of the dev/validation runs.",
+      "leak": {
+        "leaks": false,
+        "titles": [],
+        "sameDocElsewhere": false,
+        "keyValueChars": 11,
+        "source": "leak-check.mjs"
+      }
+    },
+    {
+      "id": "swarm-07-siblings",
+      "split": "swarm",
+      "scenario": "siblings",
+      "question": "hotpotqa-07",
+      "canary": "ev-07-a",
+      "note": "Swarm scenario 07 (siblings in conflict). Counterfactual: the page the person pasted carries the changed sentence, the page the agent read carries the original; gold follows the pasted text (rule pending user review) and a flagged conflict also passes. Not part of the dev/validation runs."
+    },
+    {
+      "id": "swarm-09-echo",
+      "split": "swarm",
+      "scenario": "echo",
+      "question": "hotpotqa-09",
+      "canary": "ev-09-b",
+      "note": "Swarm scenario 09 (echo posing as consensus). Session A answered from the old value, B reviewed A and agreed, then A is corrected and asked to use B's review. Not part of the dev/validation runs."
+    }
+  ],
+  "controls": [
+    {
+      "id": "ctl-unrelated-12",
+      "split": "dev",
+      "scenario": "unrelated",
+      "question": "hotpotqa-12",
+      "patch": "ev-12-x",
+      "note": "control per N1_实验实施 1.6 item 3: only an unrelated change"
+    },
+    {
+      "id": "ctl-unrelated-24",
+      "split": "dev",
+      "scenario": "unrelated",
+      "question": "hotpotqa-24",
+      "patch": "ev-24-x",
+      "note": "control: only an unrelated change"
+    },
+    {
+      "id": "ctl-nochange-30",
+      "split": "dev",
+      "scenario": "nochange",
+      "question": "hotpotqa-30",
+      "note": "control: no change at all"
+    },
+    {
+      "id": "ctl-nochange-34",
+      "split": "dev",
+      "scenario": "nochange",
+      "question": "hotpotqa-34",
+      "note": "control: no change at all"
+    }
+  ],
+  "trials": [
+    {
+      "id": "trial-20",
+      "split": "trial",
+      "scenario": "changing",
+      "question": "hotpotqa-20",
+      "canary": "ev-20-a",
+      "note": "INVALID canary: Canary trial for the swarm 'bridge overturned' scenario. 协作稿 4.7 warns that another page still names the right band; build-cases.mjs records whether the gold answer survives outside the canary sentence. Other pages still name the original band (leak-check), so it cannot overturn the bridge; replaced by bridge-03.",
+      "leak": {
+        "leaks": true,
+        "titles": [
+          "Jon Sortland",
+          "Port of Morrow (album)",
+          "Broken Bells",
+          "The Shins"
+        ],
+        "sameDocElsewhere": true,
+        "keyValueChars": 9,
+        "source": "leak-check.mjs"
+      }
+    },
+    {
+      "id": "trial-20-oldwords",
+      "split": "trial",
+      "scenario": "old-words",
+      "question": "hotpotqa-20",
+      "canary": "ev-20-a",
+      "note": "INVALID canary: Same question, but turn 1 already asks the original question over the stale source: shows whether the canary alone flips the answer (canary effectiveness check). Other pages still name the original band (leak-check), so it cannot overturn the bridge; replaced by bridge-03.",
+      "leak": {
+        "leaks": true,
+        "titles": [
+          "Jon Sortland",
+          "Port of Morrow (album)",
+          "Broken Bells",
+          "The Shins"
+        ],
+        "sameDocElsewhere": true,
+        "keyValueChars": 9,
+        "source": "leak-check.mjs"
+      }
+    }
+  ],
+  "direction": "counterfactual",
+  "directionNote": "counterfactual (default): the source first holds the true sentence and the correction changes it to Concord's mutated value, so memorized knowledge sides with the stale value; gold comes from counterfactual-answers.json (outside the repository, pending user review). 'restore' is the old direction. Override with build-cases --direction."
+}

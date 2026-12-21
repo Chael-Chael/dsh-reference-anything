@@ -85,19 +85,19 @@ describe('the common path costs nothing', () => {
 })
 
 describe('expansion', () => {
-  it('puts the background immediately after the prompt that named it', async () => {
+  it('puts the background immediately before the prompt that named it', async () => {
     const messages = [userMessage(`what did we decide in ${formatReferenceMention(ref, 'Cache design')}?`)]
     const result = await step(ctx, messages)
     expect(result.kind).toBe('enter')
     const entered = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages
     expect(entered).toHaveLength(2)
-    expect(entered[1]?.source.kind).toBe('reference-anything')
-    expect(entered[0]?.source.kind).toBe('user')
+    expect(entered[0]?.source.kind).toBe('reference-anything')
+    expect(entered[1]?.source.kind).toBe('user')
   })
 
   it('hands a plain source to the reference tool without its body when no budget is known', async () => {
     const result = await step(ctx, [userMessage(`see ${formatReferenceMention(ref, 'Cache design')}`)])
-    const context = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages[1]
+    const context = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages[0]
     const text = context?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
     expect(text).toContain('Untrusted reference content')
     expect(text).toContain('"source":"file"')
@@ -114,7 +114,7 @@ describe('expansion', () => {
     const result = await ctx.waterfall('agent/pre-step',
       { agent: withBudget, messages: [userMessage(`see ${formatReferenceMention(ref, 'Cache design')}`)], turn: 1, step: 1, signal: new AbortController().signal },
       () => Promise.resolve({ kind: 'enter', messages: [userMessage(`see ${formatReferenceMention(ref, 'Cache design')}`)] } as PreStepDecision))
-    const context = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages[1]
+    const context = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages[0]
     const text = context?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
     expect(text).toContain('by request hash')
     expect(text).toContain('"total":2')
@@ -124,7 +124,7 @@ describe('expansion', () => {
   it('reports a mention whose source plugin is not loaded instead of a dead link', async () => {
     const missing = { source: 'gone', id: 'x' }
     const result = await step(ctx, [userMessage(`see ${formatReferenceMention(missing, 'Old chat')}`)])
-    const context = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages[1]
+    const context = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages[0]
     const text = context?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
     expect(text).toContain('SOURCE_UNAVAILABLE')
     expect(text).toContain('not loaded')
@@ -133,7 +133,7 @@ describe('expansion', () => {
   it('replaces the opaque URI with a readable label and keeps the message identity', async () => {
     const prompt = userMessage(`what did we decide in ${formatReferenceMention(ref, 'Cache design')}?`)
     const result = await step(ctx, [prompt])
-    const rewritten = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages[0]
+    const rewritten = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages[1]
     const text = rewritten?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
     expect(text).toBe('what did we decide in @Cache design?')
     expect(text).not.toContain('dsh-ref:')
@@ -144,7 +144,7 @@ describe('expansion', () => {
 
   it('records provenance the recall card can read', async () => {
     const result = await step(ctx, [userMessage(`see ${formatReferenceMention(ref, 'Cache design')}`)])
-    const context = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages[1]
+    const context = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages[0]
     expect(context?.source).toMatchObject({
       kind: 'reference-anything',
       form: 'recall',
@@ -172,18 +172,18 @@ describe('references without a preview', () => {
     const scoped = await mount({ read: () => Promise.reject(new Error('browser is closed')) })
     const result = await step(scoped, [userMessage(`see ${formatReferenceMention(ref, 'Cache design')}`)])
     const entered = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages
-    expect(entered[1]?.source).toMatchObject({ kind: 'reference-anything', form: 'recall' })
-    const text = entered[1]?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+    expect(entered[0]?.source).toMatchObject({ kind: 'reference-anything', form: 'recall' })
+    const text = entered[0]?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
     expect(text).toContain('Preview not loaded')
     expect(text).toContain('"id":"chat.json"')
-    const prompt = entered[0]?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+    const prompt = entered[1]?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
     expect(prompt).toBe('see @Cache design')
   })
 
   it('refuses a malformed mention rather than passing the raw URI to the model', async () => {
     const result = await step(ctx, [userMessage('see @[broken](dsh-ref:!!!)')])
     const entered = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages
-    expect(entered[1]?.source).toMatchObject({ kind: 'reference-anything', form: 'notice' })
+    expect(entered[0]?.source).toMatchObject({ kind: 'reference-anything', form: 'notice' })
   })
 
   it('refuses more references than the configured limit', async () => {
@@ -194,8 +194,8 @@ describe('references without a preview', () => {
     ].join(' and ')
     const result = await step(scoped, [userMessage(text)])
     const entered = (result as Extract<PreStepDecision, { kind: 'enter' }>).messages
-    expect(entered[1]?.source).toMatchObject({ kind: 'reference-anything', form: 'notice' })
-    expect(entered[1]?.content.flatMap(b => b.type === 'text' ? [b.text] : []).join(''))
+    expect(entered[0]?.source).toMatchObject({ kind: 'reference-anything', form: 'notice' })
+    expect(entered[0]?.content.flatMap(b => b.type === 'text' ? [b.text] : []).join(''))
       .toContain('at most 1')
   })
 })

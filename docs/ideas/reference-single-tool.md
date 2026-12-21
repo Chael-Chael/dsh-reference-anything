@@ -3,6 +3,8 @@
 状态：2026-11-14 用户提出单工具设计并认可方向，本文是 Agent 按审查意见修订后的版本。已定：D1 保留预览、D2 只有 @ 授权、D3 同工作目录本地会话免授权、D4 本地 id 用可逆明文编码、source 只取插件类别（第 1 节）、SDK 名为 `defineReferenceSource`。**2026-11-14 用户说开始，已在工作区实施（未提交）**：typecheck 与全量 vitest 通过；真实 Web/Desktop 验收未做（第 10 节）。实施中的补充见第 11 节。未授权提交、推送或发布。
 取代：[协议契约](reference-protocol-contract.md)中的工具字段与 `reference_*` 四工具划分；该契约的安全、预算、不可信与 pre-hook 原则继续有效。
 
+> **2026-12-21 部分被取代**（[N1 引用协议改进稿](coherence-protocol-revision.md)，用户审核通过）：模型侧地址改为全局短哈希 ID 加 `ref` 参数（内部 `{source, id}` 与 D4 不变）；D2/D3 推广为世界授权（`access: mention | world`，插件默认仍为 `mention`）；R2 改为旧位置续读不报错、按当前版本读并注明版本；新增 `diff`、`check` 动作，`next` 改为完整调用。单一工具、D1、D4 与第 7 节不变量继续有效。
+
 ## 0. 相对用户草案的修订
 
 | # | 草案写法 | 问题 | 修订 |

@@ -37,6 +37,12 @@
 
 ## 1. 进行中的开发
 
+- [~] **N1 一致性机制（实验版）**（2026-12-20 开工，分支 `n1/handoff-eval`）→ [任务](tasks/n1-coherence.md)
+  - [x] 批次 6b 多 Agent 实验工程（完成待审）：`npm run check` 通过（92 文件 / 1519 项）；免费模型冒烟（发消息 5 条件、扇出 1/3/10、链、系统测试、Fork 真实运行）证据在 `E:\N1\06_结项任务\05_实验\runs\smoke-*`，逐项 PASS/FAIL/BLOCKED 见任务记录“批次 6b”；Signal+Ask、来源已离线、回声/兄弟冲突场景 BLOCKED 或未做
+  - [x] 开发冒烟（2026-12-21，脚本跑，免费模型，只验管线）：单读者全部档位、发消息、Compact（修 rebase 后 3/3）、07/09 均跑完并判分；证据 `E:\N1\06_结项任务\05_实验\runs\dev-smoke*`，结论与已知限制见任务记录“开发冒烟”
+  - [ ] 协议改进（2026-12-21 用户审核通过 [改进稿](../ideas/coherence-protocol-revision.md)）：全局短哈希 ID、世界授权、英文结构化事件、引导只放工具说明；文档已改待审 → 代码 → 脚本重跑冒烟
+  - [ ] 用户确认协作稿 4.6 预测 → 冻结打标签（先问用户）→ 正式运行
+
 - [~] **@ 查询提速**（2026-11-15）→ [方案](../ideas/instant-reference-query.md)
   - [x] P0 计时与速赢（0f8b160 提交）：check 通过；测试 Web 实测本地 Agent 停顿后查询 1961 → 14 ms；冷启动 9–15 s 未解决；`agent:verify` 当时因 EISDIR BLOCKED（2026-11-29 已修复并 PASS） → [任务记录](tasks/instant-reference-query-p0.md)
   - [x] P1 本地 Agent 目录、预热与列表缓存（0f8b160 提交）：check 通过；根因为 Codex 1358 个 .zst 无探测缓存（23.5 s）；测试 Web 重启后首次 `@` 本地 Agent 9–15 s → 349 ms，逐字 65–92 ms；Desktop 未手动验收 → [任务记录](tasks/instant-reference-query-p1.md)

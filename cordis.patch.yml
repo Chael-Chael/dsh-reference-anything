@@ -44,6 +44,14 @@
         timeoutMs: 60000
         maxStdoutBytes: 33554432
 
+    # DSH sessions of this profile, read-only, with the metadata of what each
+    # one was shown and cited (N1 provenance). Needs the user's @ like any
+    # other source; the official `dsh-session:` references are unaffected.
+    - id: reference-dsh-session
+      # Experiment-only for now (N1): off in the bundle, enabled in eval-* profiles.
+      disabled: true
+      name: 'dsh-reference-anything/dsh-session'
+
     # Plugins installed in this profile: name, version and directory only.
     - id: reference-local-plugin
       name: 'dsh-reference-anything/local-plugin'

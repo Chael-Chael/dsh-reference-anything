@@ -13,6 +13,8 @@ export type ReferenceErrorCode =
   | 'BUDGET_TOO_SMALL' | 'READ_FAILED' | 'TIMEOUT' | 'CANCELLED'
   /** Model-facing codes of the single `reference` tool; older codes map onto these (see reference-source.ts). */
   | 'UNAUTHORIZED' | 'UNSUPPORTED_OP' | 'INVALID_ARGS' | 'BUDGET_EXCEEDED'
+  /** Model-facing: the object is outside the reader's project world and not @-mentioned. */
+  | 'OUT_OF_WORLD' | 'DIR_NOT_ALLOWED'
   /** Two sources claimed the same registry id. */
   | 'SOURCE_DUPLICATE'
   /** A reference named a source that is not registered. */

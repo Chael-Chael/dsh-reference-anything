@@ -114,7 +114,7 @@ it('rechecks the Agent switch for read, search, children, files and @ previews',
       { source: 'local', id, op: 'list' }, { source: 'local', id: `${id}>1`, op: 'read', args: { as: 'image' } }, { source: 'local', op: 'list', args: { agent: 'codex' } }]) {
       expect(failure(await call(args)).code).toBe('SOURCE_DISABLED')
     }
-    expect(body((await step())[1]).references[0].error.code).toBe('SOURCE_DISABLED')
+    expect(body((await step())[0]).references[0].error.code).toBe('SOURCE_DISABLED')
   }
   prefs.enabledAgents = ['codex']
   expect(unwrap(await read()).content.length).toBeGreaterThan(0)
@@ -217,23 +217,23 @@ it('marks source summaries and previews only a continuous tail', async () => {
 it('previews @ mentions with the local id, grants them, aggregates and does not recurse on replay', async () => {
   const a = prompt(), b = prompt(locator, 'Again')
   const messages = await step([a, b])
-  expect(messages).toHaveLength(4); expect(messages[0]?.id).toBe(a.id); expect(messages[2]?.id).toBe(b.id)
-  const first = body(messages[1])
+  expect(messages).toHaveLength(4); expect(messages[1]?.id).toBe(a.id); expect(messages[3]?.id).toBe(b.id)
+  const first = body(messages[0])
   expect(first.references[0]).toMatchObject({ source: 'local', id, title: 'Color' })
   expect(first.references[0].content[0].text).toContain('What color')
   expect(first.sources[0]).toMatchObject({ source: 'local', usage: expect.stringContaining('Local Agent sessions') })
-  expect(text(messages[1]!)).not.toContain('secret tool output')
-  expect(text(messages[1]!)).not.toContain(root)
+  expect(text(messages[0]!)).not.toContain('secret tool output')
+  expect(text(messages[0]!)).not.toContain(root)
   expect(unwrap(await read()).content.length).toBeGreaterThan(0)
-  expect(await step([messages[1]!])).toHaveLength(1)
+  expect(await step([messages[0]!])).toHaveLength(1)
   const combined = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: text(a) + ' ' + text(a) }] })
-  expect(body((await step([combined]))[1]).references).toHaveLength(1)
+  expect(body((await step([combined]))[0]).references).toHaveLength(1)
 })
 
 it('accepts the older local wire formats from history and from the model', async () => {
   const uri = encodeLocalLocator(locator)
   const fromUri = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: `see @[Color](${uri})` }] })
-  expect(body((await step([fromUri]))[1]).references[0]).toMatchObject({ source: 'local', id })
+  expect(body((await step([fromUri]))[0]).references[0]).toMatchObject({ source: 'local', id })
   const fresh = Session.create(SessionId('legacy-history'))
   vi.spyOn(fresh, 'snapshotEvents').mockReturnValue([{ type: 'user/message', data: prompt() }] as never)
   agent = { ...agent, session: fresh } as Agent
@@ -246,10 +246,10 @@ it('shares one batch budget and gives guidance without bodies when capacity is u
   await mentionFiber.dispose(); mentionFiber = await ctx.plugin(mention, { maxTextBytes: 5000 })
   await writeFile(locator.path, lines({ type: 'session_meta', payload: { id: 'sample' } }, message('user', '中文🌏'.repeat(4000))))
   const messages = await step([prompt(), prompt()])
-  expect([messages[1], messages[3]].reduce((sum, row) => sum + Buffer.byteLength(text(row!)), 0)).toBeLessThanOrEqual(5000)
-  expect(body(messages[1]).references[0].content.length).toBeGreaterThan(0)
+  expect([messages[0], messages[2]].reduce((sum, row) => sum + Buffer.byteLength(text(row!)), 0)).toBeLessThanOrEqual(5000)
+  expect(body(messages[0]).references[0].content.length).toBeGreaterThan(0)
   ctx.llm.resolveModelInfo = async () => ({ id: 'test', provider: 'test', name: 'test' }) as never
-  const delayed = body((await step())[1]).references[0]
+  const delayed = body((await step())[0]).references[0]
   expect(delayed).toHaveProperty('notice'); expect(delayed).not.toHaveProperty('content')
 })
 

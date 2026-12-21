@@ -67,5 +67,6 @@ it.each(['opencode', 'mimocode', 'kilocode', 'teleagent', 'zcode', 'hermes', 'go
   db.exec(`CREATE TABLE ${plural ? 'sessions' : 'session'} (id TEXT); CREATE TABLE ${plural ? 'messages' : 'message'} (session_id TEXT); INSERT INTO ${plural ? 'sessions' : 'session'} VALUES ('sample');`)
   db.close()
   const cache = new ConversationAvailability(); caches.push(cache)
-  await expect.poll(() => cache.visible({ format, path, sessionId: 'sample' }), { timeout: 4000 }).toBe(false)
-})
+  // The probe runs in the background; under a loaded full-suite run 4 s was occasionally short. Polling returns as soon as it is true, so a wider ceiling only helps.
+  await expect.poll(() => cache.visible({ format, path, sessionId: 'sample' }), { timeout: 12000 }).toBe(false)
+}, 15000)

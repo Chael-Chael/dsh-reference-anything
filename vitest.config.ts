@@ -8,6 +8,8 @@ export default defineConfig({
     alias: {
       'dsh-reference-anything/sdk': fileURLToPath(new URL('./src/sdk.ts', import.meta.url)),
       'dsh-reference-anything/source': fileURLToPath(new URL('./src/reference-source.ts', import.meta.url)),
+      // The host's own engine ships nested inside the host package (the plugin never depends on it); tests reach it there.
+      '@deepseek-ai/dsh-compaction-basic': fileURLToPath(new URL('./node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js', import.meta.url)),
     },
   },
   test: {

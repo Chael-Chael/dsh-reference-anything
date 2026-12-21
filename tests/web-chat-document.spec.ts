@@ -72,7 +72,7 @@ const preStep = async (text: string) => {
   const messages = [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })]
   const result = await ctx.waterfall('agent/pre-step', { agent, messages, turn: 1, step: 1, signal: new AbortController().signal }, async () => ({ kind: 'enter' as const, messages }))
   if (result.kind !== 'enter') throw new Error('rejected')
-  const context = result.messages[1]!.content.map(block => block.type === 'text' ? block.text : '').join('')
+  const context = result.messages[0]!.content.map(block => block.type === 'text' ? block.text : '').join('')
   return JSON.parse(context.split('<references>')[1]!.split('</references>')[0]!)
 }
 

@@ -17,6 +17,9 @@ import { defineReferenceSource, referenceError, type ReferenceDoc, type Referenc
 import { ALL_LOCAL_AGENTS, type LocalAgent } from '../../wire.ts'
 import { decodeLocalId, encodeLocalId, localCandidates, localIdFor, nameDefaultRoots, sessionOf, type LocalRoot } from './ids.ts'
 import { inWorkspace } from './path.ts'
+import { humanTexts, markHuman } from './human.ts'
+import { turnInProgress } from './progress.ts'
+import { stat } from 'node:fs/promises'
 import type {} from './index.ts'
 
 /** Routing key of local sessions in the `reference` tool. */
@@ -62,18 +65,23 @@ function toolText(row: LocalDocument['tools'][number]): string {
 }
 
 /** The normalized local session as a reference document: messages, image children and a `tools` text child. */
-export function localDoc(document: LocalDocument): ReferenceDoc {
+export function localDoc(document: LocalDocument, inProgress = false): ReferenceDoc {
   const children: ReferenceDocChild[] = document.attachments.map((attachment, index) => ({
     key: String(index + 1), title: attachment.name ?? `image ${index + 1}`, kind: 'image' as const,
     ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}), ...(attachment.size !== undefined ? { size: attachment.size } : {}),
     ...(attachment.message ? { item: attachment.message } : {}), data: attachment,
   }))
-  if (document.tools.length) children.push({ key: 'tools', title: `Tool calls and results (${document.tools.length})`, kind: 'text', content: document.tools.map(row => ({ text: toolText(row) })) })
+  if (document.tools.length) children.push({ key: 'tools', title: `Tool calls and results (${document.tools.length})`, kind: 'text', toolOutput: true, content: document.tools.map(row => ({ text: toolText(row) })) })
+  const content = document.messages.map(message => ({ role: message.checkpoint ? 'summary' as const : message.role, text: message.text,
+    ...(message.human !== undefined ? { human: message.human } : {}) }))
+  // The unfinished turn starts at the last person's message.
+  let pendingFrom: number | undefined
+  if (inProgress) for (let index = content.length - 1; index >= 0 && pendingFrom === undefined; index--) if (content[index]!.human ?? content[index]!.role === 'user') pendingFrom = index + 1
   return {
     title: document.title || document.sessionId, revision: document.revision, partial: document.partial,
     ...(document.notice ? { notice: document.notice } : {}),
-    content: document.messages.map(message => ({ role: message.checkpoint ? 'summary' as const : message.role, text: message.text })),
-    children,
+    content, children,
+    ...(pendingFrom !== undefined ? { pendingFrom } : {}),
   }
 }
 
@@ -135,7 +143,37 @@ export function localReferencePlugin(ctx: Context): ReferenceSourcePlugin {
     examples: ['{"source":"local","op":"list","args":{"agent":"codex","query":"cache"}}', '{"source":"local","id":"codex:2026/11/13/rollout-x.jsonl","op":"search","args":{"query":"decided"}}'],
     args: { agent: { type: 'string', description: 'Only this Agent, e.g. codex, claude-code, kimi.', ops: ['list', 'search'] } },
     claim: ref => ref.source === LOCAL_SOURCE ? (decodeLocalId(ref.id) ? ref.id : undefined) : ref.source === LOCAL_REFERENCE_SOURCE ? claimLegacy(ctx, ref.id) : undefined,
-    async load(id, signal) { return localDoc((await locate(ctx, id, signal)).document) },
+    async load(id, signal) {
+      const { agent, document, path } = await locate(ctx, id, signal)
+      // Only append-only JSONL logs say whether their last turn closed; the tail read is cheap and failure means "not known to be running".
+      const jsonl = (agent === 'codex' || agent === 'claude-code') && path.toLowerCase().endsWith('.jsonl') ? agent : undefined
+      const running = jsonl ? await turnInProgress(path, jsonl).catch(() => false) : false
+      // Which user messages a person typed comes from the file's own structure; other adapters report nothing (never human).
+      const inputs = jsonl ? await humanTexts(path, jsonl, signal).catch(() => undefined) : undefined
+      return localDoc(inputs ? { ...document, messages: markHuman(document.messages, inputs) } : document, running)
+    },
+    /** mtime and size of the session file: equal means nothing was appended or rewritten. Only for JSONL logs; others reload. */
+    async probe(id, signal) {
+      const value = decodeLocalId(id)
+      if (!value) throw referenceError('INVALID_ARGS', 'This is not a local session id.')
+      const format = scanFormat(value.agent)
+      assertLocalSourceEnabled(ctx, format)
+      const candidates = localCandidates(value, rootsOf(ctx, value.agent))
+      if (!candidates) throw referenceError('NOT_FOUND', `The scan location "${value.root ?? 'default'}" of ${value.agent} is no longer configured.`, 'relist')
+      for (const path of [...candidates.named, ...candidates.fallback]) {
+        signal?.throwIfAborted()
+        try {
+          const canonical = await assertLocalScope(ctx, { source: format, path, sessionId: sessionOf(value) }, signal)
+          if (!canonical.toLowerCase().endsWith('.jsonl')) return undefined
+          const stats = await stat(canonical)
+          return `${stats.mtimeMs}:${stats.size}`
+        } catch (error) {
+          signal?.throwIfAborted()
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+      }
+      return undefined
+    },
     async check(id) {
       const value = decodeLocalId(id)
       if (!value) throw referenceError('INVALID_ARGS', 'This is not a local session id.')
@@ -160,6 +198,12 @@ export function localReferencePlugin(ctx: Context): ReferenceSourcePlugin {
         .sort((a, b) => Number(b.here) - Number(a.here) || (b.row.updatedAt ?? -Infinity) - (a.row.updatedAt ?? -Infinity) || (a.row.id < b.row.id ? -1 : 1))
       return { items: ranked.map(({ row }) => ({ id: row.id, title: row.title, kind: row.kind, ...(row.updatedAt !== undefined ? { updatedAt: row.updatedAt } : {}) })),
         ...(notice ? { notice } : {}) }
+    },
+    async cwdOf(id, call) {
+      const value = decodeLocalId(id)
+      if (!value) return undefined
+      const { rows } = await listing(call.cwd, value.agent, call.signal)
+      return rows.find(row => row.id === id)?.cwd
     },
     // D3: a session recorded in the asking session's own working directory needs no @.
     async ungated(id, call) {

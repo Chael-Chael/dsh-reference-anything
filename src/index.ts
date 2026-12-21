@@ -29,6 +29,9 @@ import { mountCoreRemote } from './core-remote.ts'
 import { registerSourceAuthorSkill } from './source-author-skill.ts'
 import { legacySourcePlugin, legacyPluginName } from './legacy-source.ts'
 import { referenceError, type ReferenceCall, type ReferenceSourcePlugin } from './reference-source.ts'
+import { CoherenceConfig, resolveCoherence } from './coherence/config.ts'
+import { cidOf } from './coherence/cid.ts'
+import { inWorld } from './world.ts'
 
 export type * from './types.ts'
 export type * from './reference-source.ts'
@@ -62,11 +65,18 @@ export interface Config {
    * directory of exports has three.
    */
   listLimit?: number
+  /**
+   * N1 coherence mechanism. This is the one place it is configured: the
+   * pre-step, the delivery hooks and the `reference` tool all read it from the
+   * registry (`ctx.references.coherence`). Absent means `mode: 'legacy'`.
+   */
+  coherence?: CoherenceConfig
 }
 
 /** Runtime schema for {@link Config}. */
 export const Config: z<Config> = z.object({
   listLimit: z.number().step(1).min(1).default(DEFAULT_LIST_LIMIT),
+  coherence: CoherenceConfig.default({}),
 })
 
 /** Registry and dispatcher for {@link ReferenceSource} implementations. */
@@ -79,6 +89,8 @@ export default class ReferenceRuntime extends Service {
   private readonly adapted = new WeakMap<ReferenceSource, ReferenceSourcePlugin>()
   private readonly grants = new Map<string, Set<string>>()
   private readonly listLimit: number
+  /** The coherence settings every part of the mechanism shares, every field resolved. */
+  readonly coherence: Required<CoherenceConfig>
   private readonly settingsRegistry = new SourceSettingsRegistry()
 
   /**
@@ -88,6 +100,7 @@ export default class ReferenceRuntime extends Service {
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'references')
     this.listLimit = config.listLimit ?? DEFAULT_LIST_LIMIT
+    this.coherence = resolveCoherence(config.coherence)
     ctx.on('session/disposed', session => { this.revoke(String(session.id)) })
     // Optional: without durable storage (tests, minimal profiles) settings
     // still work in memory, and they reload once storage appears.
@@ -251,7 +264,16 @@ export default class ReferenceRuntime extends Service {
       }
       if (has(String(session.id))) return
     }
-    if (plugin.ungated && await plugin.ungated(id, call).catch(() => false)) return
+    if (plugin.ungated && await plugin.ungated(id, session ? { ...call, sessionId: String(session.id) } : call).catch(() => false)) return
+    if (this.coherence.access === 'world') {
+      const asking = session ? { ...call, sessionId: String(session.id) } : call
+      if (plugin.cwdOf) {
+        const objectCwd = await plugin.cwdOf(id, asking).catch(() => undefined)
+        const key = `${plugin.source}:${id}`
+        if (await inWorld({ readerCwd: call.cwd, objectCwd, key, cid: cidOf(plugin.source, id), world: this.coherence.world }).catch(() => false)) return
+      }
+      throw referenceError('OUT_OF_WORLD', 'This object is outside this project\'s world and was not @-mentioned by the user. Ask the user to @ it or add it to the world.')
+    }
     throw referenceError('UNAUTHORIZED', 'This object was not @-mentioned by the user in this task. Ask the user to @ it; listing or searching does not grant access.')
   }
 

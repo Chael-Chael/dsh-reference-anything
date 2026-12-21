@@ -27,9 +27,17 @@
       "types": "./lib/tool.d.ts",
       "default": "./lib/tool.js"
     },
+    "./compaction": {
+      "types": "./lib/compaction.d.ts",
+      "default": "./lib/compaction.js"
+    },
     "./local-agent": {
       "types": "./lib/sources/local-agent/index.d.ts",
       "default": "./lib/sources/local-agent/index.js"
+    },
+    "./dsh-session": {
+      "types": "./lib/sources/dsh-session/index.d.ts",
+      "default": "./lib/sources/dsh-session/index.js"
     },
     "./local-plugin": {
       "types": "./lib/sources/local-plugin.d.ts",
@@ -143,6 +151,7 @@
     "@deepseek-ai/dsh-api-remotes": ">=0.2.0-rc.2",
     "@deepseek-ai/dsh-api-session-controller": ">=0.2.0-rc.2",
     "@deepseek-ai/dsh-attachment": ">=0.2.0-rc.2",
+    "@deepseek-ai/dsh-compaction-basic": ">=0.3.0-rc.4",
     "@deepseek-ai/dsh-client-connection": ">=0.2.0-rc.2",
     "@deepseek-ai/dsh-client-locale": ">=0.2.0-rc.2",
     "@deepseek-ai/dsh-client-store": ">=0.2.0-rc.2",
@@ -167,6 +176,9 @@
     "react": "^18.2.0"
   },
   "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-compaction-basic": {
+      "optional": true
+    },
     "@deepseek-ai/dsh-session-reference": {
       "optional": true
     },
