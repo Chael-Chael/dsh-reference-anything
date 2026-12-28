@@ -1,49 +1,75 @@
+# EXPERIMENT ONLY (branch swarm/ci-probe): never merge.
 name: Cross-platform tests
-
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  test:
-    name: Test (${{ matrix.os }})
+  install:
+    name: probe-install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest, macos-latest] } }
+    defaults: { run: { shell: bash } }
+    steps:
+      - name: Preinstalled tools and raw checkout variants
+        run: |
+          echo "node $(node -v) npm $(npm -v) corepack $(corepack -v 2>&1 | head -1) cpus $(node -p 'os.cpus().length')"
+          ls "$RUNNER_TOOL_CACHE/node" || true
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          for v in full sparse full sparse; do
+            d="$RUNNER_TEMP/co-$v-$RANDOM"; s=$(date +%s%N); mkdir "$d"; cd "$d"
+            git init -q .; git remote add origin "$url"
+            if [ $v = sparse ]; then
+              git fetch -q --no-tags --depth=1 --filter=blob:none origin "$GITHUB_SHA"
+              printf '/*\n!/docs/**/*.gif\n!/images/**/*.gif\n!/images/**/*.mp4\n' | git sparse-checkout set --no-cone --stdin
+            else git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"; fi
+            git -c advice.detachedHead=false checkout -q FETCH_HEAD
+            echo "PROBE checkout-$v $(( ($(date +%s%N)-s)/1000000 ))ms"; cd - >/dev/null
+          done
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: pnpm/action-setup@v4
+        with: { version: '11.22.0', run_install: false }
+      - name: Install variants
+        run: |
+          t() { local n=$1; shift; local s=$(date +%s%N); "$@" > "$RUNNER_TEMP/out.log" 2>&1; local c=$?; echo "PROBE $n $(( ($(date +%s%N)-s)/1000000 ))ms exit=$c"; [ $c = 0 ] || tail -20 "$RUNNER_TEMP/out.log"; }
+          i=0; clean() { i=$((i+1)); mv node_modules "$RUNNER_TEMP/nm$i" 2>/dev/null; rm -rf lib; }
+          echo "default store: $(pnpm store path)"
+          for r in 1 2; do
+            clean; t install-with-prepare-$r pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/s-a$r"
+            clean; t install-ignore-scripts-$r pnpm install --frozen-lockfile --ignore-scripts --store-dir "$RUNNER_TEMP/s-b$r"
+            clean; t install-net64-$r pnpm install --frozen-lockfile --ignore-scripts --network-concurrency=64 --store-dir "$RUNNER_TEMP/s-c$r"
+            clean; t install-warm-$r pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir "$RUNNER_TEMP/s-c$r"
+          done
+          du -sm "$RUNNER_TEMP/s-c1" node_modules; find "$RUNNER_TEMP/s-c1" -type f | wc -l
+          cd "$RUNNER_TEMP"; t tar-zstd tar --use-compress-program="zstd -T0" -cf s.tzst s-c1; ls -l s.tzst; mkdir x; t untar-zstd tar --use-compress-program="zstd -d" -xf s.tzst -C x
+  tests:
+    name: probe-test (${{ matrix.os }}, ${{ matrix.r }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest, macos-latest], r: [1, 2] } }
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
+        with: { node-version: '24' }
       - uses: pnpm/action-setup@v4
-        with:
-          version: '11.22.0'
-          run_install: false
-      - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Typecheck
-        run: pnpm run typecheck
-      - name: Tests (including explicit skip results)
-        run: pnpm exec vitest run --reporter=verbose --reporter=junit --outputFile.junit=test-results.xml
-      - name: Build
-        run: pnpm run build
-      - name: Upload test report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results-${{ matrix.os }}
-          path: test-results.xml
-          if-no-files-found: warn
-          retention-days: 14
+        with: { version: '11.22.0', run_install: false }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Test variants (no lib present)
+        run: |
+          t() { local n=$1; shift; local s=$(date +%s%N); "$@" > "$RUNNER_TEMP/$n.log" 2>&1; local c=$?; echo "PROBE $n $(( ($(date +%s%N)-s)/1000000 ))ms exit=$c"; sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/$n.log" | grep -E "Test Files|  Tests |Duration|FAIL" | sort -u; }
+          V="node node_modules/vitest/vitest.mjs run"
+          forks() { t forks $V; }; threads() { t threads $V --pool=threads; }
+          s1() { t shard1of2 $V --shard=1/2; }; s2() { t shard2of2 $V --shard=2/2; }
+          s3() { t threads-shard1of2 $V --pool=threads --shard=1/2; }; s4() { t threads-shard2of2 $V --pool=threads --shard=2/2; }
+          tc() { t tsc node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit; }; bd() { t build node build.mjs; rm -rf lib; }
+          if [ ${{ matrix.r }} = 1 ]; then forks; threads; s1; s2; s3; s4; tc; bd
+          else s4; s3; s2; s1; threads; forks; bd; tc; fi
+          s=$(date +%s%N); tc & bd & wait; echo "PROBE tsc+build-parallel $(( ($(date +%s%N)-s)/1000000 ))ms"
+          s=$(date +%s%N); tc & bd & t all-threads $V --pool=threads & wait; echo "PROBE all-parallel $(( ($(date +%s%N)-s)/1000000 ))ms"
+      - name: Repeat the token-store spec that failed on main
+        run: |
+          f=0; for i in $(seq 12); do node node_modules/vitest/vitest.mjs run tests/web-chat-token-store.spec.ts > o.log 2>&1 || f=$((f+1)); done; echo "PROBE token-store failures $f/12"
