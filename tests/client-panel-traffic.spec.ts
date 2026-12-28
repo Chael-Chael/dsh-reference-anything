@@ -113,3 +113,13 @@ it('unlocks the sync button when progress stays unreachable or the Host forgot t
   await forgotten.panel.sync(['chatgpt'], 'incremental')
   expect(forgotten.state().sync).toBeUndefined()
 })
+
+it('shares recommendation candidates between sessions of one workspace', async () => {
+  const host = await mount({}, { a: '/project', b: '/project', c: '/elsewhere' })
+  const signal = new AbortController().signal
+  const draft = 'compare the login flow with the previous design'
+  for (const session of ['a', 'b', 'a']) await host.dock(session).suggest(draft, new Set(), signal)
+  expect(host.count('agentSearch')).toBe(1)
+  await host.dock('c').suggest(draft, new Set(), signal)
+  expect(host.count('agentSearch')).toBe(2)
+})

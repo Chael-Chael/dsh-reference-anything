@@ -785,7 +785,7 @@ export function apply(ctx: ClientContext): void {
         return insert ? [{ key: `agent:${row.referenceId ?? row.id}`, title: row.label.trim() || 'Untitled', sourceLabel: row.provider || row.kind, ...((ALL_LOCAL_AGENTS as readonly string[]).includes(row.kind) ? { logo: { agent: row.kind as LocalAgent } } : {}), ...(row.updatedAt === undefined ? {} : { updatedAt: row.updatedAt }), insert }] : []
       }))
     if (!fetchers.length) return undefined
-    return { key: JSON.stringify([sessionId, live('conversations'), live('agents'), settings.enabledProviders, settings.enabledAgents]), fetchers }
+    return { key: JSON.stringify([agentCatalogKey(sessions, sessionId), live('conversations'), live('agents'), settings.enabledProviders, settings.enabledAgents]), fetchers }
   }
   const suggesterFor = (sessionId: string): SuggestionBarProps['suggest'] => {
     const known = suggesters.get(sessionId)
