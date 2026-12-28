@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { plan } from '../scripts/agent/test-changed.mjs'
 import { assertRelease, copyFiles, digestFiles, listedFiles, reusableCheck } from '../scripts/agent/workflow.mjs'
 
 const REQUIRED = ['browser', 'desktop', 'packageContents', 'cleanInstall', 'changeReview', 'readme', 'releaseNotes', 'demos']
@@ -23,6 +24,25 @@ function fixture() {
 describe('project file listing', () => {
   it('skips the dir/ entry git prints for a nested repository', () => {
     expect(listedFiles('src/a.ts\0.claude/skills/kubai-icons/\0README.md\0')).toEqual(['src/a.ts', 'README.md'])
+  })
+})
+
+describe('specs for a change', () => {
+  const all = () => true
+  it('follows imports for modules and specs', () => {
+    expect(plan(['src/uri.ts', 'tests/uri.spec.ts', 'README.md', 'docs/development/workflow.md'], all))
+      .toEqual({ mode: 'related', files: ['src/uri.ts', 'tests/uri.spec.ts'] })
+  })
+  it('runs every spec when a changed file is read by path or is gone', () => {
+    for (const name of ['package.json', 'cordis.patch.yml', 'locale/en.json', 'docs/release/0.5.2/README.md',
+      'opencli-plugin/common.js', 'vendor/chat-import-reader/parsers.mjs', 'scripts/agent/sync-environments.ps1']) {
+      expect(plan(['src/uri.ts', name], all), name).toMatchObject({ mode: 'all', reason: expect.stringContaining(name) })
+    }
+    expect(plan(['src/removed.ts'], () => false).mode).toBe('all')
+  })
+  it('does not count a change without code as tested', () => {
+    expect(plan(['README.md', 'docs/ideas/README.md'], all).mode).toBe('none')
+    expect(plan(['tests/removed.spec.ts'], () => false).mode).toBe('none')
   })
 })
 
