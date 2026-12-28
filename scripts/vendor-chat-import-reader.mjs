@@ -91,6 +91,27 @@ const result = await build({
         // The DB reader already normalizes messages to parts before conversion.
         source = replace(source, '|| textFromValue(message && message.body)', '|| textFromValue(message && message.parts)\n    || textFromValue(message && message.body)')
       }
+      // Reading one session must not load and parse every other session of its database.
+      if (file === 'lib/sources/opencode.mjs') {
+        source = replace(source, 'const sessions = readDb(path, { fullHistory: args.fullHistory === true, filter })', 'const sessions = readDb(path, { fullHistory: args.fullHistory === true, filter, sessionIds: sessionSelection(args) })')
+        const skip = 'if (options.sessionIds && !options.sessionIds.includes(row.id)) continue\n'
+        source = replace(source, 'for (const row of sessionRows) {\n', 'for (const row of sessionRows) {\n      ' + skip)
+        source = replace(source, 'for (const row of rows) {\n', 'for (const row of rows) {\n    ' + skip)
+      }
+      if (file === 'lib/sources/goose.mjs' || file === 'lib/sources/crush.mjs') {
+        const read = file === 'lib/sources/goose.mjs' ? 'readGooseDb' : 'readCrushDb'
+        source = replace(source, `export function ${read}(dbPath) {`, `export function ${read}(dbPath, sessionIds) {`)
+        source = replace(source, `function ${read}OrThrow(path) {\n  const sessions = ${read}(path)`, `function ${read}OrThrow(path, sessionIds) {\n  const sessions = ${read}(path, sessionIds)`)
+        source = replace(source, `const sessions = ${read}OrThrow(path)`, `const sessions = ${read}OrThrow(path, sessionSelection(args))`)
+        source = replace(source, 'for (const row of read.rows) {\n', 'for (const row of read.rows) {\n      if (sessionIds && !sessionIds.includes(row.id)) continue\n')
+      }
+      if (file === 'lib/sources/hermes.mjs') {
+        source = replace(source, 'export function readHermesDb(dbPath) {', 'export function readHermesDb(dbPath, sessionIds) {')
+        source = replace(source, '      const messages = []\n      if (messagesOf) {', '      if (sessionIds && !sessionIds.includes(id)) continue\n      const messages = []\n      if (messagesOf) {')
+      }
+      if (file === 'lib/import-variants.mjs') {
+        source = replace(source, '  const all = sessions ?? readHermesDb(path)\n', '  const all = sessions ?? readHermesDb(path, args.sessionIds)\n')
+      }
       return { contents: source, loader: 'js', resolveDir: dirname(args.path) }
     })
   } }],

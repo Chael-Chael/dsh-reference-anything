@@ -9462,10 +9462,11 @@ function readMessages(db, mcols, sessionId) {
   }
   return { messages: out, systemPrompt, visible };
 }
-function readGooseDb(dbPath) {
+function readGooseDb(dbPath, sessionIds) {
   return readOptionalDb(dbPath, gooseRows, (db, read) => {
     const out = [];
     for (const row of read.rows) {
+      if (sessionIds && !sessionIds.includes(row.id)) continue;
       const { messages, systemPrompt, visible } = readMessages(db, read.mcols, row.id);
       const summary = summaryOf(row, read.scols, visible);
       out.push({
@@ -9486,15 +9487,15 @@ function readGooseDb(dbPath) {
   });
 }
 var NOT_GOOSE_DB = "\u4E0D\u662F Goose \u4F1A\u8BDD\u5E93\uFF08\u7F3A sessions/messages \u8868\u6216\u5217\uFF09: ";
-function readGooseDbOrThrow(path) {
-  const sessions = readGooseDb(path);
+function readGooseDbOrThrow(path, sessionIds) {
+  const sessions = readGooseDb(path, sessionIds);
   if (!sessions) throw new Error(NOT_GOOSE_DB + path);
   return sessions;
 }
 var gooseConvertOne = (args, path) => (s) => convertGooseJson(JSON.stringify(s), { ...args, sourcePath: path });
 async function previewGooseFile(ctx, target, args) {
   const path = target.displayPath || ctx.fs.processPath(target);
-  const sessions = readGooseDbOrThrow(path);
+  const sessions = readGooseDbOrThrow(path, sessionSelection(args));
   const results = previewSessionSet(sessions, {
     path,
     args,
@@ -10682,11 +10683,12 @@ function parseParts(raw) {
     return [];
   }
 }
-function readCrushDb(dbPath) {
+function readCrushDb(dbPath, sessionIds) {
   return readOptionalDb(dbPath, crushRows, (db, read) => {
     const out = [];
     const messagesOf2 = db.prepare("SELECT * FROM messages WHERE session_id = ? ORDER BY created_at, rowid");
     for (const row of read.rows) {
+      if (sessionIds && !sessionIds.includes(row.id)) continue;
       const messages = messagesOf2.all(row.id).map((m) => ({
         id: m.id,
         role: typeof m.role === "string" ? m.role : "",
@@ -10732,8 +10734,8 @@ function crushProjectPathFor(dbDir, registryRaw) {
 }
 var NOT_CRUSH_DB = "\u4E0D\u662F Crush \u4F1A\u8BDD\u5E93\uFF08\u7F3A sessions/messages/read_files \u8868\u6216\u5173\u952E\u5217\uFF09: ";
 var crushConvertOne = (args, path) => (s) => convertCrushJson(JSON.stringify(s), { ...args, crushId: s.id, sourcePath: path });
-function readCrushDbOrThrow(path) {
-  const sessions = readCrushDb(path);
+function readCrushDbOrThrow(path, sessionIds) {
+  const sessions = readCrushDb(path, sessionIds);
   if (!sessions) throw new Error(NOT_CRUSH_DB + path);
   return sessions;
 }
@@ -10757,7 +10759,7 @@ async function crushDeriveArgs(ctx, target) {
 }
 async function previewCrushFile(ctx, target, args) {
   const path = target.displayPath || ctx.fs.processPath(target);
-  const sessions = readCrushDbOrThrow(path);
+  const sessions = readCrushDbOrThrow(path, sessionSelection(args));
   const results = previewSessionSet(sessions, {
     path,
     args,
@@ -10785,6 +10787,7 @@ function readOpencodeDb(dbPath, options = {}) {
     const messagesOf2 = db.prepare("SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created, id");
     const partsOf2 = db.prepare("SELECT message_id, time_created, data FROM part WHERE session_id = ? ORDER BY time_created, id");
     for (const row of sessionRows2) {
+      if (options.sessionIds && !options.sessionIds.includes(row.id)) continue;
       const messages = messagesOf2.all(row.id);
       const partsByMessage = /* @__PURE__ */ new Map();
       for (const p of partsOf2.all(row.id)) {
@@ -10855,6 +10858,7 @@ function readOpencodeV2(db, options = {}) {
   if (rows.length === 0) return sessions;
   const transcriptOf = db.prepare("SELECT id, type, seq, time_created, data FROM session_message WHERE session_id = ? ORDER BY seq");
   for (const row of rows) {
+    if (options.sessionIds && !options.sessionIds.includes(row.id)) continue;
     const messages = [];
     const compactions = [];
     let unfinishedCompactions = 0;
@@ -10977,7 +10981,7 @@ function parseOpencodeSessionModel(raw) {
 }
 async function previewOpencodeFile(ctx, target, args, { filter, convert = convertOpencodeJson, readDb = readOpencodeDb } = {}) {
   const path = target.displayPath || ctx.fs.processPath(target);
-  const sessions = readDb(path, { fullHistory: args.fullHistory === true, filter });
+  const sessions = readDb(path, { fullHistory: args.fullHistory === true, filter, sessionIds: sessionSelection(args) });
   const results = previewSessionSet(sessions, {
     path,
     args,
@@ -12642,7 +12646,7 @@ import { createHash as createHash2 } from "node:crypto";
 import { join as join12 } from "node:path";
 
 // dsh-chat-import@0.26.7/lib/sources/hermes.mjs
-function readHermesDb(dbPath) {
+function readHermesDb(dbPath, sessionIds) {
   return readOptionalDb(dbPath, (db) => {
     if (!hasTable(db, "sessions")) return null;
     const sCols = columnsOf(db, "sessions");
@@ -12664,6 +12668,7 @@ function readHermesDb(dbPath) {
       if (!id) continue;
       const startedAt = startCol ? parseHermesTime(row[startCol]) : void 0;
       const endedAt = endCol ? parseHermesTime(row[endCol]) : void 0;
+      if (sessionIds && !sessionIds.includes(id)) continue;
       const messages = [];
       if (messagesOf2) {
         for (const m of messagesOf2.all(id)) {
@@ -12917,7 +12922,7 @@ async function previewGrokbuildDirectory(ctx, dirTarget, args) {
 }
 async function previewHermesDbFile(ctx, target, args, { sessions } = {}) {
   const path = target.displayPath || ctx.fs.processPath(target);
-  const all = sessions ?? readHermesDb(path);
+  const all = sessions ?? readHermesDb(path, args.sessionIds);
   if (all === null) throw new Error(HERMES_DB_UNAVAILABLE + path);
   const { kept } = hermesLineage(all, args);
   return { total: kept.length, results: previewSessionSet(kept, { path, args, convertOne: hermesConvertOne(args, path) }) };
