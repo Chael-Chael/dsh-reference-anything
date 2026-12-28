@@ -13,7 +13,7 @@ const releaseFeatures = loadReleaseFeatures(resolve('docs/release'))
 // repeat keeps lib/ when every input and output file still matches the last
 // complete build; `--force` always rebuilds.
 const inputPaths = [
-  'src', 'vendor', 'images/agents', 'images/logo.png', 'images/logo-mono.png',
+  'src', 'vendor', 'images/agents', 'images/logo-mono.png',
   'build.mjs', 'scripts/build-stamp.mjs', 'scripts/zod-english.mjs', 'package.json', 'tsconfig.json', 'tsconfig.build.json',
 ].map(path => resolve(path))
 const stamp = buildStamp(resolve('.'), inputPaths, JSON.stringify(releaseFeatures))
@@ -74,11 +74,9 @@ const { metafile } = await build({
   footer: { js: 'return module.exports; } });' },
 })
 
-const logoDataUri = `data:image/png;base64,${readFileSync(resolve('images/logo.png')).toString('base64')}`
 const monoLogoDataUri = `data:image/png;base64,${readFileSync(resolve('images/logo-mono.png')).toString('base64')}`
 const bundledClient = resolve('lib/client.js')
 const clientSource = readFileSync(bundledClient, 'utf8')
-  .replaceAll('__REFERENCE_ANYTHING_LOGO_DATA_URI__', logoDataUri)
   .replaceAll('__REFERENCE_ANYTHING_MONO_LOGO_DATA_URI__', monoLogoDataUri)
 const runtimeRequires = [...clientSource.matchAll(/\brequire\((["'`])(.+?)\1\)/gu)].map(match => match[2])
 const unexpectedRequires = [...new Set(runtimeRequires.filter(specifier => !clientExternals.includes(specifier)))]
