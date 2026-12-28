@@ -381,6 +381,37 @@ describe('native @ sources', () => {
     expect(sessions.refreshProjections).toHaveBeenCalledTimes(2)
   })
 
+  it('shows the first cold sessions without waiting for the rest, then fills them in', async () => {
+    const rows = Array.from({ length: 50 }, (_, index) => ({ sessionId: `s${index}` as never,
+      label: `s${index}`, displayTitle: `s${index}`, mention: `@[s${index}](dsh-session:s${index})`, createdAt: 1, sameWorkspace: true }))
+    const values: Record<string, unknown> = {}
+    const release: Array<() => void> = []
+    const sessions = { list: { getSnapshot: () => ({ byId: { s49: { origin: 'subagent', parentId: session.sessionId } }, projectionsBySession: values }) },
+      refreshProjections: vi.fn((id: string) => new Promise<void>(resolve => { release.push(() => {
+        // The second row turns out blank, the 40th cannot be read at all.
+        if (id !== 's40') values[id] = { state: 'ready', values: { sessionListMetadata: { blank: id === 's1' }, subagent: { label: `Title ${id}` } } }
+        resolve()
+      }) })) }
+    const search = vi.fn(async () => rows)
+    const updateMenu = vi.fn((_update: PickerMenuUpdate) => true)
+    const source = createSessionSource(search, undefined, options({ limit: 6, updateMenu }), sessions as never)
+    let rounds = 0
+    const round = async () => { rounds++; for (const done of release.splice(0)) done(); await new Promise(resolve => setTimeout(resolve)) }
+    let shown: InputTriggerCandidate[] | undefined
+    void Promise.resolve(source.candidates(session, request())).then(result => { shown = [...result] })
+    await new Promise(resolve => setTimeout(resolve))
+    while (!shown && rounds < 50) await round()
+    expect(rounds).toBe(3)
+    // Children lead the group, blanks are gone and every visible title is final.
+    expect(shown!.slice(0, 6).map(row => row.name)).toEqual(['s49', 's0', 's2', 's3', 's4', 's5'].map(id => `Title ${id}`))
+    expect(updateMenu).not.toHaveBeenCalled()
+    while (release.length) await round()
+    expect(sessions.refreshProjections.mock.calls.length).toBeLessThanOrEqual(52)
+    expect(updateMenu).toHaveBeenCalledOnce()
+    expect(updateMenu.mock.calls[0]![0]).toMatchObject({ reopen: false })
+    expect(search).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps Commands and Skills in @ while returning native slash text', async () => {
     const commands = createCommandSource(async () => [{ name: 'plan', description: 'Plan mode' }, { name: 'doctor', description: 'Check health' }])
     const command = (await commands.candidates(session, request('pla')))[0]!
