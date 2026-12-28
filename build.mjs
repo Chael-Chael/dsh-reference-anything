@@ -1,10 +1,28 @@
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { relative, resolve } from 'node:path'
+import { buildStamp } from './scripts/build-stamp.mjs'
 import { loadReleaseFeatures } from './scripts/release-features.mjs'
+import { extraZodLocales, zodEnglishOnly } from './scripts/zod-english.mjs'
 
 const outputDirectory = resolve('lib')
+const releaseFeatures = loadReleaseFeatures(resolve('docs/release'))
+
+// Install, check and pack each run this build, often on unchanged sources. A
+// repeat keeps lib/ when every input and output file still matches the last
+// complete build; `--force` always rebuilds.
+const inputPaths = [
+  'src', 'vendor', 'images/agents', 'images/logo.png', 'images/logo-mono.png',
+  'build.mjs', 'scripts/build-stamp.mjs', 'scripts/zod-english.mjs', 'package.json', 'tsconfig.json', 'tsconfig.build.json',
+].map(path => resolve(path))
+const stamp = buildStamp(resolve('.'), inputPaths, JSON.stringify(releaseFeatures))
+if (stamp.upToDate({ force: process.argv.includes('--force') })) {
+  console.log('lib/ is up to date; use --force to rebuild')
+  process.exit(0)
+}
+
+stamp.clear()
 rmSync(outputDirectory, { recursive: true, force: true })
 
 // Only modules seeded by the DSH browser shell may survive as runtime
@@ -30,7 +48,8 @@ for (const name of readdirSync(clientOutputDirectory)) {
   if (name !== 'index.d.ts') rmSync(resolve(clientOutputDirectory, name), { force: true })
 }
 
-await build({
+const { metafile } = await build({
+  metafile: true,
   entryPoints: ['src/client/index.ts'],
   outfile: 'lib/client.js',
   bundle: true,
@@ -38,12 +57,15 @@ await build({
   platform: 'browser',
   target: ['es2022'],
   sourcemap: false,
+  // Identifiers keep their names, so error stacks stay readable.
+  minifyWhitespace: true,
+  minifySyntax: true,
   jsx: 'automatic',
-  define: { __REFERENCE_RELEASE_FEATURES__: JSON.stringify(loadReleaseFeatures(resolve('docs/release'))) },
+  define: { __REFERENCE_RELEASE_FEATURES__: JSON.stringify(releaseFeatures) },
   loader: { '.svg': 'text' },
   external: clientExternals.filter(name => name !== 'react-dom'),
   // Bundle the small react-dom/client entry shim; the host seeds only react-dom.
-  plugins: [{ name: 'host-react-dom', setup(build) {
+  plugins: [zodEnglishOnly, { name: 'host-react-dom', setup(build) {
     build.onResolve({ filter: /^react-dom$/ }, () => ({ path: 'react-dom', external: true }))
   } }],
   banner: {
@@ -58,9 +80,19 @@ const bundledClient = resolve('lib/client.js')
 const clientSource = readFileSync(bundledClient, 'utf8')
   .replaceAll('__REFERENCE_ANYTHING_LOGO_DATA_URI__', logoDataUri)
   .replaceAll('__REFERENCE_ANYTHING_MONO_LOGO_DATA_URI__', monoLogoDataUri)
-const runtimeRequires = [...clientSource.matchAll(/require\("([^"]+)"\)/gu)].map(match => match[1])
+const runtimeRequires = [...clientSource.matchAll(/\brequire\((["'`])(.+?)\1\)/gu)].map(match => match[2])
 const unexpectedRequires = [...new Set(runtimeRequires.filter(specifier => !clientExternals.includes(specifier)))]
 if (unexpectedRequires.length > 0) {
   throw new Error(`client bundle leaked unregistered runtime modules: ${unexpectedRequires.join(', ')}`)
 }
 writeFileSync(bundledClient, clientSource)
+
+const extraLocales = extraZodLocales(metafile)
+if (extraLocales.length > 0) throw new Error(`client bundle carries unused zod languages: ${extraLocales.join(', ')}`)
+
+// A bundled file outside the digested inputs would make a later skip wrong.
+const untracked = Object.keys(metafile.inputs).filter(path => !path.startsWith('<') && !path.includes('node_modules/')
+  && !inputPaths.some(input => resolve(path) === input || !relative(input, resolve(path)).startsWith('..')))
+if (untracked.length > 0) throw new Error(`add to inputPaths in build.mjs: ${untracked.join(', ')}`)
+
+stamp.write()
