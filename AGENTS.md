@@ -28,4 +28,5 @@
 - 本地 @ 引用只读，导入必须单独确认。每次读取都检查当前来源开关与允许目录，关闭来源后旧引用也不可新读取；不放宽 DSH 沙箱。
 - 测试证据规则（状态词、不伪造、构建 ≠ 验收、失败查 Session Log）见[代码与验收标准](docs/development/standards.md)。
 - 发布、推送、合并按用户实际授权执行；发版前的 README、发布说明、GIF 由 Agent 准备，最终文字交用户审核（[发布素材](docs/development/release-materials.md)）。
+- Windows 上临时跑 Python 一律写 `python -X utf8`（含 `python -I -X utf8`）：控制台默认 GBK，打印 emoji 会报错；`-I` 会忽略 `PYTHONIOENCODING` 和 `PYTHONUTF8`。
 - 长期项目信息写进仓库文档并保持此入口可达；复盘教训进入 LESSONS.md。
