@@ -12,6 +12,7 @@ import type { AgentCandidate, AgentStats } from '../../client/remote.ts'
 import { REMOTE_SERVICE_KEYS } from '../../contract.ts'
 import { localConversationRoots } from '../../local-conversation-reader.ts'
 import { ALL_LOCAL_AGENTS, LOCAL_AGENT_LABEL, type LocalAgent } from '../../wire.ts'
+import type { AvailabilityPass } from '../../conversation-availability.ts'
 import { inWorkspace } from './path.ts'
 import { hostQueryPhases, timeHostQuery } from '../../query-timing.ts'
 import { expandRoot } from './registry.ts'
@@ -220,12 +221,13 @@ export class LocalAgentRemote extends TypertRemoteService {
       phases.mark('importStatus')
       discovered.sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0))
       // Availability stats each transcript's files: check a batch at once, keep newest-first order.
+      const pass: AvailabilityPass = new Map()
       const resolved: Array<{ row: typeof discovered[number]; visible: boolean; referenceId: string | undefined }> = []
       for (let offset = 0; offset < discovered.length; offset += AVAILABILITY_BATCH) {
         signal.throwIfAborted()
         if (resolved.filter(item => item.visible && (item.referenceId || settings.showImport)).length >= input.limit) break
         resolved.push(...await Promise.all(discovered.slice(offset, offset + AVAILABILITY_BATCH).map(async row => {
-          const visible = await agents.conversationAvailability.visible({ format: row.format, path: row.sourcePath, sessionId: row.sessionId })
+          const visible = await agents.conversationAvailability.visible({ format: row.format, path: row.sourcePath, sessionId: row.sessionId }, pass)
           return { row, visible, referenceId: visible ? await agents.referenceForDiscovered(agentKind(row.format), row.sourcePath, row.sessionId) : undefined }
         })))
       }
@@ -268,8 +270,9 @@ export class LocalAgentRemote extends TypertRemoteService {
       for (const path of custom ? [undefined, custom] : [undefined]) {
         try {
           const result = discoverySchema.parse(await agents.scanner.scanDiscover({ format, ...(path ? { path } : {}) }, signal))
+          const pass: AvailabilityPass = new Map()
           for (const row of result.sessions) {
-            if (await agents.conversationAvailability.visible({ format: row.format, path: row.sourcePath, sessionId: row.sessionId })) sessions.add(JSON.stringify([row.sourcePath, row.sessionId]))
+            if (await agents.conversationAvailability.visible({ format: row.format, path: row.sourcePath, sessionId: row.sessionId }, pass)) sessions.add(JSON.stringify([row.sourcePath, row.sessionId]))
           }
           errors.push(...result.warnings.map(warning => `${warning.target}: ${warning.error}`))
         } catch (error) {

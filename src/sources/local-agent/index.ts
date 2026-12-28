@@ -64,7 +64,7 @@ import { sliceTurns } from '../../window.ts'
 import { chatImportReference, chatImportTarget, readChatImport } from '../../chat-import-reader.ts'
 import { scanFormat, discoverySchema, agentKind } from '../../chat-import-discovery.ts'
 import { LOCAL_REFERENCE_SOURCE } from '../../local-locator.ts'
-import { ConversationAvailability } from '../../conversation-availability.ts'
+import { ConversationAvailability, type AvailabilityPass } from '../../conversation-availability.ts'
 import { ALL_LOCAL_AGENTS, LOCAL_AGENT_LABEL, type LocalAgent } from '../../wire.ts'
 import type {} from '../../index.ts'
 import { memorySettings, type SourceSettingsHandle } from '../../settings.ts'
@@ -90,6 +90,9 @@ const BACKFILL_PER_LIST = 24
 
 /** Probes running at once during backfill. */
 const BACKFILL_CONCURRENCY = 8
+
+/** Transcripts whose availability is checked at once while listing. */
+const AVAILABILITY_BATCH = 32
 
 /** Deployment settings for the local agent source. */
 export interface Config {
@@ -382,14 +385,15 @@ export class LocalAgentService extends Service implements ReferenceSource {
     }
   }
 
-  async referenceDirectory(cwd: string, source?: string, signal?: AbortSignal) {
+  /** Every listed conversation, or with `sessionId` only the rows of that session. */
+  async referenceDirectory(cwd: string, source?: string, signal?: AbortSignal, sessionId?: string) {
     const warnings: string[] = []
-    const items = await this.listIn('', Number.MAX_SAFE_INTEGER, cwd, signal, { source, warnings })
+    const items = await this.listIn('', Number.MAX_SAFE_INTEGER, cwd, signal, { source, sessionId, warnings })
     return { items, warnings }
   }
 
   private async listIn(query: string, limit: number, cwd: string, signal?: AbortSignal,
-    directory?: { source?: string; warnings: string[] }): Promise<ReferenceSummary[]> {
+    directory?: { source?: string; sessionId?: string; warnings: string[] }): Promise<ReferenceSummary[]> {
     signal?.throwIfAborted()
     if (this.settings.discovery === 'scanner') {
       const settings = this.preferences.get()
@@ -411,8 +415,9 @@ export class LocalAgentService extends Service implements ReferenceSource {
             continue
           }
           failures.push(...result.warnings.map(warning => `${warning.format}: ${warning.error}`))
-          for (const row of result.sessions) {
-            if (!await this.conversationAvailability.visible({ format: row.format, path: row.sourcePath, sessionId: row.sessionId })) continue
+          const rows = directory?.sessionId === undefined ? result.sessions : result.sessions.filter(row => row.sessionId === directory.sessionId)
+          const visible = await this.visibleRows(rows, signal)
+          for (const row of visible) {
             if (this.settings.scope === 'workspace' && !inWorkspace(row.cwd ?? '', cwd)) continue
             const id = chatImportReference({ format: row.format, path: row.sourcePath, sessionId: row.sessionId })
             found.set(id, { ref: { source: LOCAL_AGENT_SOURCE_ID, id }, ...(row.cwd ? { cwd: row.cwd } : {}), label: row.title || row.sessionId, origin: row.sourcePath,
@@ -457,6 +462,19 @@ export class LocalAgentService extends Service implements ReferenceSource {
       return right.mtimeMs - left.mtimeMs
     })
     return ranked.slice(0, limit).map(entry => entry.summary)
+  }
+
+  /** Rows with a readable body, in order; each check stats the transcript, so a batch runs at once. */
+  private async visibleRows<T extends { format: string; sourcePath: string; sessionId: string }>(rows: readonly T[], signal?: AbortSignal): Promise<T[]> {
+    const kept: T[] = []
+    const pass: AvailabilityPass = new Map()
+    for (let offset = 0; offset < rows.length; offset += AVAILABILITY_BATCH) {
+      signal?.throwIfAborted()
+      const batch = rows.slice(offset, offset + AVAILABILITY_BATCH)
+      const visible = await Promise.all(batch.map(row => this.conversationAvailability.visible({ format: row.format, path: row.sourcePath, sessionId: row.sessionId }, pass)))
+      kept.push(...batch.filter((_row, index) => visible[index]))
+    }
+    return kept
   }
 
   /** Durable discovery policy. Reads stay independent so granted old refs work. */

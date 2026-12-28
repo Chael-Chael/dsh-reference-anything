@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConversationAvailability } from '../src/conversation-availability.ts'
@@ -68,4 +68,28 @@ it.each(['opencode', 'mimocode', 'kilocode', 'teleagent', 'zcode', 'hermes', 'go
   db.close()
   const cache = new ConversationAvailability(); caches.push(cache)
   await expect.poll(() => cache.visible({ format, path, sessionId: 'sample' }), { timeout: 4000 }).toBe(false)
+})
+
+it('looks each file up once per listing and sees changes in the next one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ref-pass-')); dirs.push(dir)
+  const cache = new ConversationAvailability(); caches.push(cache)
+  const ids = [1, 2, 3].map(n => `0f3a7c1e-1111-4222-8333-00000000000${n}`)
+  const targets = []
+  for (const [index, id] of ids.entries()) {
+    const day = join(dir, 'sessions', '2026', '11', `1${index}`); await mkdir(day, { recursive: true })
+    const path = join(day, `rollout-2026-11-1${index}T10-00-00-${id}.jsonl`)
+    await writeFile(path, `${JSON.stringify({ type: 'session_meta', payload: { id } })}\n`)
+    targets.push({ format: 'codex', path, sessionId: id })
+  }
+  await expect.poll(async () => { const seen = []; for (const target of targets) seen.push(await cache.visible(target)); return seen }, { timeout: 8000 }).toEqual([false, false, false])
+  const entries = [...(cache as unknown as { cache: Map<string, { dependencies: [string, string][] }> }).cache.values()]
+  const all = entries.flatMap(entry => entry.dependencies)
+  // Every session depends on the date folders of all of them; equal records are one object.
+  expect(new Set(all).size).toBe(new Set(all.map(row => row.join('\0'))).size)
+  expect(new Set(all).size).toBeLessThan(all.length)
+  const pass = new Map()
+  for (const target of targets) expect(await cache.visible(target, pass)).toBe(false)
+  expect(pass.size).toBe(new Set(all.map(([path]) => path)).size)
+  await writeFile(targets[0]!.path, `${JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hello' }] } })}\n`)
+  expect(await cache.visible(targets[0]!, new Map())).toBe(true)
 })
