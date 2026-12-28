@@ -126,6 +126,7 @@
     "agent:context": "node scripts/agent/workflow.mjs context",
     "agent:sync": "node scripts/agent/workflow.mjs sync",
     "agent:verify": "node scripts/agent/workflow.mjs verify",
+    "agent:test": "node scripts/agent/test-changed.mjs",
     "agent:release:prepare": "node scripts/agent/workflow.mjs release-prepare",
     "agent:release:gate": "node scripts/agent/workflow.mjs release-gate",
     "agent:retro": "node scripts/agent/workflow.mjs retro",
