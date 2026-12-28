@@ -128,8 +128,11 @@ export function apply(ctx: ClientContext): void {
   }
   const refreshAgentStats = async (): Promise<void> => {
     if (!remote) return
-    try { const agentStats = unwrap(await remote.agentStats()); scope.set({ ...scope.getSnapshot(), agentStats }) } catch { /* Optional local-agent source. */ }
-    try { const pluginCount = unwrap(await remote.localPlugins()).length; scope.set({ ...scope.getSnapshot(), pluginCount }) } catch { /* Optional dashboard count. */ }
+    // Side by side: the first transcript scan after a Host start can take many seconds.
+    await Promise.all([
+      remote.agentStats().then(unwrap).then(agentStats => { scope.set({ ...scope.getSnapshot(), agentStats }) }).catch(() => { /* Optional local-agent source. */ }),
+      remote.localPlugins().then(unwrap).then(rows => { scope.set({ ...scope.getSnapshot(), pluginCount: rows.length }) }).catch(() => { /* Optional dashboard count. */ }),
+    ])
   }
   let webChatLoaded = true
   /** Ask the Host which sources are loaded; rebuild the menu groups when that changed. */

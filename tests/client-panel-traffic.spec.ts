@@ -200,3 +200,14 @@ it('shares recommendation candidates between sessions of one workspace', async (
   await host.dock('c').suggest(draft, new Set(), signal)
   expect(host.count('agentSearch')).toBe(2)
 })
+
+it('shows the plugin count without waiting for a cold transcript scan', async () => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const host = await mount({ agentStats: async () => { await gate; return ok([]) }, localPlugins: () => ok([{}, {}]) })
+  const whileScanning = host.state().pluginCount
+  release()
+  await vi.waitFor(() => expect(host.state().agentStats).toEqual([]))
+  expect(whileScanning).toBe(2)
+  expect(host.state().pluginCount).toBe(2)
+})
