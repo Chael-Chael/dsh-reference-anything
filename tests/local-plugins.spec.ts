@@ -67,6 +67,20 @@ describe('local plugin discovery', () => {
     expect((await remote.localPlugins(signal())).find(row => row.name === 'disabled-plugin')?.status).toBe('live')
   })
 
+  it('lists more plugins than one lookup batch, in order, and sees a changed manifest next time', async () => {
+    const names = Array.from({ length: 70 }, (_, index) => `many-${String(index).padStart(2, '0')}`)
+    await writeFile(join(root, 'package.json'), JSON.stringify({ dependencies: Object.fromEntries([...names, 'not-installed'].map(name => [name, '^1'])) }))
+    await Promise.all(names.map(name => install(name, { dsh: { client: {} } })))
+    await ctx.loader.root.update(names.slice(0, 40).map((name, index) => ({ id: `e${index}`, name })))
+    await ctx.loader.await()
+    const rows = await remote.localPlugins(signal())
+    expect(rows.map(row => row.name)).toEqual(names)
+    expect(rows.map(row => row.status)).toEqual(names.map((_, index) => index < 40 ? 'live' : 'inert'))
+    expect(rows.every(row => row.version === '1.2.3' && row.directory)).toBe(true)
+    await install('many-69', { version: '2.0.0', dsh: { client: {} } })
+    expect((await remote.localPlugins(signal())).at(-1)).toMatchObject({ name: 'many-69', version: '2.0.0' })
+  })
+
   it('resolves linked and relative plugin sources outside the profile node_modules', async () => {
     const directory = await install('local-plugin', {}, join(root, 'source with spaces'))
     await mkdir(join(root, 'node_modules'), { recursive: true })
