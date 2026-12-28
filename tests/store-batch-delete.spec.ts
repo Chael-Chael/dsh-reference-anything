@@ -27,7 +27,7 @@ function setup(batch: boolean) {
 }
 
 const row = (id: number, provider: ProviderConversationRow['provider'] = 'chatgpt'): ProviderConversationRow => ({
-  provider, id: `c${id}`, title: `Chat ${id}`, url: '', createdAt: '', updatedAt: new Date(Date.UTC(2026, 0, 1 + id)).toISOString(), messageCount: 1, cursor: '', partial: false,
+  provider, accountScope: '', id: `c${id}`, title: `Chat ${id}`, url: '', createdAt: '', updatedAt: new Date(Date.UTC(2026, 0, 1 + id)).toISOString(), messageCount: 1, cursor: '', partial: false,
 })
 const turns = (id: number): ProviderTurnRow[] => [{ conversationId: `c${id}`, ordinal: 0, messageId: 'm', parentId: '', branchId: '', activeBranch: true, role: 'user', text: `body ${id}`,
   createdAt: '', partial: false, attachmentsJson: JSON.stringify([{ id: 'a', name: 'a.png', kind: 'image' }]) }]
