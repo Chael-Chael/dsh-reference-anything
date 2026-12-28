@@ -18,6 +18,9 @@
     "rewriteRelativeImportExtensions": true,
 
     "noEmit": true,
+    // Reuse results for unchanged files; tsc re-checks edits and their dependents.
+    "incremental": true,
+    "tsBuildInfoFile": "node_modules/.cache/dsh-reference-anything/typecheck.tsbuildinfo",
     "paths": { "dsh-reference-anything/sdk": ["./src/sdk.ts"], "dsh-reference-anything/source": ["./src/reference-source.ts"] }
   },
   "include": ["src", "tests", "vitest.config.ts"]
