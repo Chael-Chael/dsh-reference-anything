@@ -13,9 +13,74 @@ concurrency:
   group: tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Every platform runs typecheck, build and the whole test suite. Tests are split
+# into shards, and typecheck + build get their own runner, so they run side by side.
 jobs:
   test:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}, ${{ matrix.shard }}/3)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+        shard: [1, 2, 3]
+    steps:
+      # Same commit as actions/checkout, without its 5-8 s of overhead on Windows.
+      # The repository is public, so Git needs no credentials.
+      - &checkout
+        name: Check out the tested commit
+        shell: bash
+        run: |
+          export GIT_TERMINAL_PROMPT=0
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          fetch() { git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"; }
+          fetch || { sleep 5 && fetch; } || { sleep 10 && fetch; }
+          git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      # Runner images ship Node 24, but setup-node takes 5-9 s on Windows even then.
+      - &node
+        name: Use the preinstalled Node 24
+        id: node
+        shell: bash
+        run: |
+          arch=$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')
+          dir=$(ls -d "$RUNNER_TOOL_CACHE"/node/24.*/"$arch" 2>/dev/null | tail -1 || true)
+          if [ -z "$dir" ]; then echo 'No Node 24 in the tool cache; setup-node will download it'; exit 0; fi
+          if [ "$RUNNER_OS" != Windows ]; then dir="$dir/bin"; fi
+          "$dir/node" --version
+          echo "$dir" >> "$GITHUB_PATH"
+          echo 'found=true' >> "$GITHUB_OUTPUT"
+      - &setup_node
+        uses: actions/setup-node@v4
+        if: steps.node.outputs.found != 'true'
+        with:
+          node-version: '24'
+      - &pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '11.22.0'
+          run_install: false
+      # --ignore-scripts skips the root `prepare` script, a full build that the
+      # check job runs anyway. There is no pnpm store cache on purpose: restoring it
+      # was slower than downloading the packages on all three platforms.
+      - &install
+        name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Tests (including explicit skip results)
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/3 --reporter=verbose --reporter=junit --outputFile.junit=test-results.xml
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}-${{ matrix.shard }}
+          path: test-results.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+  check:
+    name: Typecheck and build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -23,27 +88,12 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '11.22.0'
-          run_install: false
-      - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile
+      - *checkout
+      - *node
+      - *setup_node
+      - *pnpm
+      - *install
       - name: Typecheck
         run: pnpm run typecheck
-      - name: Tests (including explicit skip results)
-        run: pnpm exec vitest run --reporter=verbose --reporter=junit --outputFile.junit=test-results.xml
       - name: Build
         run: pnpm run build
-      - name: Upload test report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results-${{ matrix.os }}
-          path: test-results.xml
-          if-no-files-found: warn
-          retention-days: 14
