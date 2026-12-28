@@ -1,49 +1,54 @@
+# EXPERIMENT ONLY (branch swarm/ci-deps-probe): never merge. Does not publish anything.
 name: Cross-platform tests
-
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  test:
-    name: Test (${{ matrix.os }})
+  slim:
+    name: slim-install (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest, macos-latest] } }
+    defaults: { run: { shell: "bash --noprofile --norc {0}" } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
+        with: { node-version: '24' }
       - uses: pnpm/action-setup@v4
-        with:
-          version: '11.22.0'
-          run_install: false
-      - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Typecheck
-        run: pnpm run typecheck
-      - name: Tests (including explicit skip results)
-        run: pnpm exec vitest run --reporter=verbose --reporter=junit --outputFile.junit=test-results.xml
-      - name: Build
-        run: pnpm run build
-      - name: Upload test report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results-${{ matrix.os }}
-          path: test-results.xml
-          if-no-files-found: warn
-          retention-days: 14
+        with: { version: '11.22.0', run_install: false }
+      - run: |
+          node -e "const fs=require('fs'),f='src/web-chat-token.ts',a='await import(\'@napi-rs/keyring\')',b='/** Native binding loads only';let s=fs.readFileSync(f,'utf8');if(!s.includes(a)||!s.includes(b))throw 1;s=s.replace(a,'await (keyring ??= import(\'@napi-rs/keyring\'))').replace(b,'let keyring: Promise<typeof import(\'@napi-rs/keyring\')> | undefined\n'+b);fs.writeFileSync(f,s)"
+          cp pnpm-lock.yaml ../lock.old; cp pnpm-workspace.yaml ../ws.old
+          for d in @lobehub/ui antd antd-style es-toolkit lucide-react polished; do sed -i.bak "s|^overrides:|&\n  '@lobehub/icons>$d': '-'|" pnpm-workspace.yaml; done
+          cat pnpm-workspace.yaml; pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts | tail -3
+          cp pnpm-lock.yaml ../lock.slim; cp pnpm-workspace.yaml ../ws.slim
+          S=$(dirname "$(pnpm store path)"); mkdir -p ../old; i=0
+          t() { local n=$1; shift; local s=$(date +%s%N); "$@" > ../out.log 2>&1; local c=$?; echo "PROBE $n $(( ($(date +%s%N)-s)/1000000 ))ms exit=$c"; [ $c = 0 ] || tail -20 ../out.log; }
+          use() { i=$((i+1)); [ -d node_modules ] && mv node_modules ../old/nm$i; cp ../lock.$1 pnpm-lock.yaml; cp ../ws.$1 pnpm-workspace.yaml; t install-$1 pnpm install --frozen-lockfile --ignore-scripts --store-dir "$S-$i"; }
+          for r in 1 2 3; do use old; use slim; done
+          t typecheck pnpm run typecheck; t build pnpm run build
+          t tests pnpm exec vitest run; sed 's/\x1b\[[0-9;]*m//g' ../out.log | grep -E "^ *Tests |FAIL"
+  release-check:
+    name: release-check ${{ matrix.variant }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest, macos-latest], variant: [old, new] } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply the pending token-store fix
+        shell: bash
+        run: |
+          node -e "const fs=require('fs'),f='src/web-chat-token.ts',a='await import(\'@napi-rs/keyring\')',b='/** Native binding loads only';let s=fs.readFileSync(f,'utf8');if(!s.includes(a)||!s.includes(b))throw 1;s=s.replace(a,'await (keyring ??= import(\'@napi-rs/keyring\'))').replace(b,'let keyring: Promise<typeof import(\'@napi-rs/keyring\')> | undefined\n'+b);fs.writeFileSync(f,s)"
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: pnpm/action-setup@v4
+        with: { version: '11.22.0', run_install: false }
+      - run: pnpm install --frozen-lockfile ${{ matrix.variant == 'new' && '--ignore-scripts' || '' }}
+      - run: npm run check
+      - name: Pack the checked Linux build
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+          jq -r '.[0]|"PROBE pack \(.integrity) \(.shasum) files=\(.entryCount)"' "$RUNNER_TEMP/pack.json"
