@@ -130,11 +130,8 @@ export function apply(ctx: ClientContext): void {
   }
   const refreshAgentStats = async (): Promise<void> => {
     if (!remote) return
-    // Side by side: the first transcript scan after a Host start can take many seconds.
-    await Promise.all([
-      remote.agentStats().then(unwrap).then(agentStats => { scope.set({ ...scope.getSnapshot(), agentStats }) }).catch(() => { /* Optional local-agent source. */ }),
-      remote.localPlugins().then(unwrap).then(rows => { scope.set({ ...scope.getSnapshot(), pluginCount: rows.length }) }).catch(() => { /* Optional dashboard count. */ }),
-    ])
+    try { const agentStats = unwrap(await remote.agentStats()); scope.set({ ...scope.getSnapshot(), agentStats }) }
+    catch { /* Optional local-agent source. */ }
   }
   let webChatLoaded = true
   /** Ask the Host which sources are loaded; rebuild the menu groups when that changed. */
@@ -430,10 +427,6 @@ export function apply(ctx: ClientContext): void {
   const officialReferences = loader?.internal?.manifest?.plugins.some(row => row.id === '@deepseek-ai/dsh-client-ui-reference') === true
   if (officialReferences) ctx.effect(() => adoptOfficialReferenceMenu(inputTriggers, () => scope.getSnapshot().settings.picker ?? defaultPickerSettings(), t), 'reference-anything.client.official-reference-menu')
   const sessions = (ctx as unknown as { sessions: ISessions }).sessions
-  // Dashboard count from the session list DSH already keeps; no extra Host request.
-  const syncSessionCount = () => { const list = sessions.list.getSnapshot(); if (list.phase === 'ready' && scope.getSnapshot().dshSessionCount !== list.ids.length) scope.set({ ...scope.getSnapshot(), dshSessionCount: list.ids.length }) }
-  syncSessionCount()
-  ctx.effect(() => sessions.list.subscribe(syncSessionCount), 'reference-anything.client.session-count')
   const filePreview = { sessions, openResource: (address: string) => {
     (ctx as unknown as { sidebarRight: { openResource(address: string): void } }).sidebarRight.openResource(address)
   } }
@@ -868,7 +861,8 @@ export function apply(ctx: ClientContext): void {
         const path = await pickDirectoryWithError(ctx.uiWorkspace, error => { scope.set({ ...scope.getSnapshot(), error: message(error), notice: undefined }) })
         if (!path) return
         const settings = scope.getSnapshot().settings
-        if (await save({ ...settings, agentDirectories: { ...(settings.agentDirectories ?? {}), [agent]: path } })) await refreshAgentStats()
+        // Pointing at a folder is asking for that Agent, and an Agent that is off is not scanned.
+        if (await save({ ...settings, agentDirectories: { ...(settings.agentDirectories ?? {}), [agent]: path }, enabledAgents: [...new Set([...settings.enabledAgents, agent])] })) await refreshAgentStats()
       },
       pickCloudDriveDownloadDirectory: () => pickDirectoryWithError(ctx.uiWorkspace, error => {
         scope.set({ ...scope.getSnapshot(), error: message(error), notice: undefined })

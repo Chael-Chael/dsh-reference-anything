@@ -4,9 +4,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ConversationSettings, ManageConversations, PAGE_SIZE, type BrowseState, type SettingsSnapshot } from '../src/client/components.tsx'
 import type { Health, ManagedConversation } from '../src/client/remote.ts'
+import type { ChatImportCompatibility } from '../src/chat-import-compatibility.ts'
 import { en } from '../src/client/locale.ts'
 import { pickDirectoryWithError } from '../src/client/directory-picker.ts'
-import { ALL_LOCAL_AGENTS, defaultPickerSettings, type LocalAgent, type SettingsRecord } from '../src/wire.ts'
+import { ALL_LOCAL_AGENTS, defaultPickerSettings, type ChatProvider, type LocalAgent, type SettingsRecord } from '../src/wire.ts'
 
 // React only flushes effects synchronously inside act() when it is told it is
 // in a test environment; without this every act() call warns and defers.
@@ -31,6 +32,8 @@ const healthyHealth: Health = {
   daemonVersion: '1.8.6', daemonStale: false, connectivityOk: true, connectivityChecked: true,
   pluginVersion: '0.2.1', adapterCommandsReady: true, adapterCompatible: true,
 }
+
+const importReady: ChatImportCompatibility = { state: 'ready', version: '0.26.6', missing: [], canUpgrade: false }
 
 let root: Root | undefined
 let host: HTMLElement | undefined
@@ -60,6 +63,12 @@ type SettingsActions = {
   useProfile?: (profile: string) => Promise<void>; install?: () => Promise<void>; refresh?: () => Promise<void>
   checkUpdate?: () => Promise<void>; installUpdate?: () => Promise<void>
   quickRefreshOnOpen?: () => Promise<void>
+  sync?: (providers: ChatProvider[], mode: 'incremental' | 'full') => Promise<void>
+  tokenConnect?: (provider: 'deepseek' | 'kimi' | 'qwen' | 'qianwen' | 'doubao', disconnect: boolean) => Promise<void>
+  clearProvider?: (provider: ChatProvider) => Promise<void>
+  browse?: () => Promise<void>
+  upgradeChatImport?: () => Promise<void>
+  openGuide?: () => void
   pickCloudDriveDownloadDirectory?: () => Promise<string | null>
   pickAgentDirectory?: (agent: LocalAgent) => Promise<void>
   openCloudDriveDownloadDirectory?: () => Promise<void>
@@ -69,10 +78,10 @@ function settingsElement(current: SettingsSnapshot, actions: SettingsActions = {
   const noop = async () => {}
   const useScope = ((selector: (value: SettingsSnapshot) => unknown) => selector(current)) as never
   return <ConversationSettings close={() => {}} useWorkspaces={(() => []) as never}
-    useScope={useScope} save={actions.save ?? noop} sync={noop} cancel={noop} refresh={actions.refresh ?? noop} quickRefreshOnOpen={actions.quickRefreshOnOpen ?? noop}
+    useScope={useScope} save={actions.save ?? noop} sync={actions.sync ?? noop} tokenConnect={actions.tokenConnect} upgradeChatImport={actions.upgradeChatImport} openGuide={actions.openGuide} cancel={noop} refresh={actions.refresh ?? noop} quickRefreshOnOpen={actions.quickRefreshOnOpen ?? noop}
     setupAll={actions.setupAll ?? noop} discoverOpenCli={actions.discoverOpenCli ?? noop} installOpenCli={actions.installOpenCli ?? noop}
-    useProfile={actions.useProfile ?? noop} install={actions.install ?? noop} restartDaemon={noop} checkUpdate={actions.checkUpdate ?? noop} installUpdate={actions.installUpdate ?? noop} browse={noop} deleteConversation={noop}
-    clearProvider={noop} refreshStats={noop} pickCloudDriveDownloadDirectory={actions.pickCloudDriveDownloadDirectory}
+    useProfile={actions.useProfile ?? noop} install={actions.install ?? noop} restartDaemon={noop} checkUpdate={actions.checkUpdate ?? noop} installUpdate={actions.installUpdate ?? noop} browse={actions.browse ?? noop} deleteConversation={noop}
+    clearProvider={actions.clearProvider ?? noop} refreshStats={noop} pickCloudDriveDownloadDirectory={actions.pickCloudDriveDownloadDirectory}
     pickAgentDirectory={actions.pickAgentDirectory} openCloudDriveDownloadDirectory={actions.openCloudDriveDownloadDirectory} setGroupPlugin={actions.setGroupPlugin} t={t} />
 }
 function renderSettings(current: SettingsSnapshot, actions: SettingsActions = {}): HTMLElement {
@@ -83,42 +92,63 @@ function rerenderSettings(current: SettingsSnapshot, actions: SettingsActions = 
   return host!
 }
 
+const row = (el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`[data-picker-id="${id}"]`)!
+/** Open one source, or the Advanced section, and return what it shows. */
+function openSource(el: HTMLElement, id: string): HTMLElement {
+  act(() => { row(el, id).querySelector<HTMLButtonElement>('.dsh_ref_picker_expand')!.click() })
+  return row(el, id).querySelector<HTMLElement>('.dsh_ref_picker_details')!
+}
+function openAdvanced(el: HTMLElement): HTMLElement {
+  act(() => { el.querySelector<HTMLButtonElement>('.dsh_ref_advanced>button')!.click() })
+  return el.querySelector<HTMLElement>('.dsh_ref_advanced')!
+}
+const renderAdvanced = (current: SettingsSnapshot, actions: SettingsActions = {}) => openAdvanced(renderSettings(current, actions))
+const buttonNamed = (el: ParentNode, name: string) => Array.from(el.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === name)
+const toggleNamed = (el: ParentNode, name: string) => Array.from(el.querySelectorAll<HTMLButtonElement>('button[role="switch"]')).find(item => item.getAttribute('aria-label') === name) ?? null
+async function choose(trigger: HTMLElement, name: string): Promise<void> {
+  await act(async () => { trigger.click() })
+  const item = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="menuitem"], [role="option"]')).find(entry => entry.textContent === name)!
+  await act(async () => { item.click() })
+}
+function type(input: HTMLInputElement, value: string): void {
+  setNativeValue(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+}
+
 describe('cloud-drive download directory', () => {
-  it('expands aliases independently and places the drag handle before the switch', () => {
+  it('opens one source at a time and offers nothing to open where there are no options', () => {
     const el = renderSettings({ settings })
-    const row = el.querySelector<HTMLElement>('[data-picker-id="agents"]')!
-    const other = el.querySelector<HTMLElement>('[data-picker-id="files"]')!
-    expect(row.firstElementChild?.className).toBe('dsh_ref_picker_order')
-    expect(row.querySelector<HTMLElement>('.dsh_ref_picker_aliases')!.hidden).toBe(true)
-    act(() => { row.querySelector<HTMLButtonElement>('.dsh_ref_picker_expand')!.click() })
-    expect(row.querySelector<HTMLElement>('.dsh_ref_picker_aliases')!.hidden).toBe(false)
-    expect(other.querySelector<HTMLElement>('.dsh_ref_picker_aliases')!.hidden).toBe(true)
-    expect(el.querySelector('.dsh_ref_alias_section')).toBeNull()
+    expect(row(el, 'agents').firstElementChild?.className).toBe('dsh_ref_picker_order')
+    expect(row(el, 'agents').querySelector('.dsh_ref_picker_details')).toBeNull()
+    openSource(el, 'agents')
+    expect(row(el, 'agents').querySelector('.dsh_ref_picker_details')).not.toBeNull()
+    expect(row(el, 'drives').querySelector('.dsh_ref_picker_details')).toBeNull()
+    const openable = Array.from(el.querySelectorAll('.dsh_ref_picker_expand')).map(button => button.closest('[data-picker-id]')?.getAttribute('data-picker-id'))
+    expect(openable).toEqual(['agents', 'conversations', 'drives'])
   })
   const directoryInput = (el: HTMLElement) => el.querySelector<HTMLInputElement>('input[aria-label="Cloud-drive download directory"]')!
 
   it('opens the active download directory', async () => {
     const open = vi.fn(async () => {})
-    const el = renderSettings({ settings }, { openCloudDriveDownloadDirectory: open })
+    const el = renderAdvanced({ settings }, { openCloudDriveDownloadDirectory: open })
     await act(async () => { Array.from(el.querySelectorAll<HTMLButtonElement>('.dsh_ref_cloud_download button')).find(button => button.textContent === 'Open directory')!.click() })
     expect(open).toHaveBeenCalledOnce()
   })
 
   it('distinguishes the system temporary directory from a custom directory', () => {
-    const system = renderSettings({ settings, storage: { bytes: 0, conversations: 0, remoteMissing: 0, oldAccountConversations: 0, systemTempDirectory: 'C:\\Temp' } })
+    const system = renderAdvanced({ settings, storage: { bytes: 0, conversations: 0, remoteMissing: 0, oldAccountConversations: 0, systemTempDirectory: 'C:\\Temp' } })
     expect(system.querySelector('.dsh_ref_cloud_download_state')).toBeNull()
     expect(directoryInput(system).placeholder).toBe('C:\\Temp')
     expect(directoryInput(system).value).toBe('')
 
     act(() => { root!.unmount() }); host!.remove()
-    const custom = renderSettings({ settings: { ...settings, cloudDriveDownloadDirectory: 'D:\\Reference Downloads' } })
+    const custom = renderAdvanced({ settings: { ...settings, cloudDriveDownloadDirectory: 'D:\\Reference Downloads' } })
     expect(custom.querySelector('.dsh_ref_cloud_download_state')).toBeNull()
     expect(directoryInput(custom).value).toBe('D:\\Reference Downloads')
   })
 
   it('saves a manually entered host path verbatim on blur or Enter', async () => {
     const saved: SettingsRecord[] = []
-    const el = renderSettings({ settings }, { save: async value => { saved.push(value) } })
+    const el = renderAdvanced({ settings }, { save: async value => { saved.push(value) } })
     const input = directoryInput(el)
 
     await act(async () => { setNativeValue(input, '/var/tmp/Drive Cache '); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
@@ -131,7 +161,7 @@ describe('cloud-drive download directory', () => {
   it('rolls manual, picker, and reset failures back to the configured directory', async () => {
     const stable = '/var/tmp/stable'
     let save = vi.fn(async (_value: SettingsRecord) => false)
-    let el = renderSettings({ settings: { ...settings, cloudDriveDownloadDirectory: stable } }, { save })
+    let el = renderAdvanced({ settings: { ...settings, cloudDriveDownloadDirectory: stable } }, { save })
     let input = directoryInput(el)
 
     await act(async () => { setNativeValue(input, '/var/tmp/rejected'); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
@@ -139,13 +169,13 @@ describe('cloud-drive download directory', () => {
 
     act(() => { root!.unmount() }); host!.remove()
     save = vi.fn(async (_value: SettingsRecord) => false)
-    el = renderSettings({ settings: { ...settings, cloudDriveDownloadDirectory: stable } }, { save, pickCloudDriveDownloadDirectory: async () => '/var/tmp/picked' })
+    el = renderAdvanced({ settings: { ...settings, cloudDriveDownloadDirectory: stable } }, { save, pickCloudDriveDownloadDirectory: async () => '/var/tmp/picked' })
     await act(async () => { Array.from(el.querySelectorAll<HTMLButtonElement>('.dsh_ref_cloud_download button')).find(button => button.textContent === 'Choose folder')!.click() })
     expect(directoryInput(el).value).toBe(stable)
 
     act(() => { root!.unmount() }); host!.remove()
     save = vi.fn(async (_value: SettingsRecord) => { throw new Error('save failed') })
-    el = renderSettings({ settings: { ...settings, cloudDriveDownloadDirectory: stable } }, { save })
+    el = renderAdvanced({ settings: { ...settings, cloudDriveDownloadDirectory: stable } }, { save })
     await act(async () => { Array.from(el.querySelectorAll<HTMLButtonElement>('.dsh_ref_cloud_download button')).find(button => button.textContent === 'Use system temporary directory')!.click() })
     expect(directoryInput(el).value).toBe(stable)
   })
@@ -154,7 +184,7 @@ describe('cloud-drive download directory', () => {
     const first = deferred<boolean | void>()
     const second = deferred<boolean | void>()
     const save = vi.fn((_value: SettingsRecord) => save.mock.calls.length === 1 ? first.promise : second.promise)
-    const el = renderSettings({ settings: { ...settings, cloudDriveDownloadDirectory: '/stable' } }, { save })
+    const el = renderAdvanced({ settings: { ...settings, cloudDriveDownloadDirectory: '/stable' } }, { save })
     const input = directoryInput(el)
 
     act(() => { setNativeValue(input, '/first'); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
@@ -173,7 +203,7 @@ describe('cloud-drive download directory', () => {
     const pending = deferred<boolean | void>()
     const actions: SettingsActions = { save: () => pending.promise }
     const stable = { ...settings, cloudDriveDownloadDirectory: '/var/tmp/stable' }
-    const el = renderSettings({ settings: stable }, actions)
+    const el = renderAdvanced({ settings: stable }, actions)
     const input = directoryInput(el)
 
     act(() => { setNativeValue(input, '/var/tmp/pending path'); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
@@ -196,7 +226,7 @@ describe('cloud-drive download directory', () => {
 
   it('resets a custom directory to the system temporary directory', async () => {
     const save = vi.fn(async (_value: SettingsRecord) => {})
-    const el = renderSettings({ settings: { ...settings, cloudDriveDownloadDirectory: '/var/tmp/references' } }, { save })
+    const el = renderAdvanced({ settings: { ...settings, cloudDriveDownloadDirectory: '/var/tmp/references' } }, { save })
     const reset = Array.from(el.querySelectorAll<HTMLButtonElement>('.dsh_ref_cloud_download button')).find(button => button.textContent === 'Use system temporary directory')!
 
     await act(async () => { reset.click() })
@@ -206,7 +236,7 @@ describe('cloud-drive download directory', () => {
   it('saves the directory selected by the host picker', async () => {
     const save = vi.fn(async (_value: SettingsRecord) => {})
     const pickCloudDriveDownloadDirectory = vi.fn(async () => 'C:\\Users\\alice\\Downloads')
-    const el = renderSettings({ settings }, { save, pickCloudDriveDownloadDirectory })
+    const el = renderAdvanced({ settings }, { save, pickCloudDriveDownloadDirectory })
     const choose = Array.from(el.querySelectorAll<HTMLButtonElement>('.dsh_ref_cloud_download button')).find(button => button.textContent === 'Choose folder')!
 
     await act(async () => { choose.click() })
@@ -216,7 +246,7 @@ describe('cloud-drive download directory', () => {
 
   it('does not save when the host picker is cancelled', async () => {
     const save = vi.fn(async (_value: SettingsRecord) => {})
-    const el = renderSettings({ settings }, { save, pickCloudDriveDownloadDirectory: async () => null })
+    const el = renderAdvanced({ settings }, { save, pickCloudDriveDownloadDirectory: async () => null })
     const choose = Array.from(el.querySelectorAll<HTMLButtonElement>('.dsh_ref_cloud_download button')).find(button => button.textContent === 'Choose folder')!
 
     await act(async () => { choose.click() })
@@ -225,7 +255,7 @@ describe('cloud-drive download directory', () => {
 
   it('disables the chooser while the host picker is active', async () => {
     const selected = deferred<string | null>()
-    const el = renderSettings({ settings }, { pickCloudDriveDownloadDirectory: () => selected.promise })
+    const el = renderAdvanced({ settings }, { pickCloudDriveDownloadDirectory: () => selected.promise })
     const choose = Array.from(el.querySelectorAll<HTMLButtonElement>('.dsh_ref_cloud_download button')).find(button => button.textContent === 'Choose folder')!
 
     act(() => { choose.click() })
@@ -238,7 +268,7 @@ describe('cloud-drive download directory', () => {
     const save = vi.fn(async (_value: SettingsRecord) => {})
     const failure = new Error('Native directory picker unavailable')
     const reportError = vi.fn()
-    const el = renderSettings({ settings }, {
+    const el = renderAdvanced({ settings }, {
       save,
       pickCloudDriveDownloadDirectory: () => pickDirectoryWithError({ pickDirectory: async () => { throw failure } }, reportError),
     })
@@ -253,26 +283,13 @@ describe('cloud-drive download directory', () => {
   })
 })
 
-describe('local agent settings', () => {
-  it('renders all 36 agents beside provider settings and saves an individual toggle', async () => {
-    const save = vi.fn(async (_value: SettingsRecord) => {})
-    const el = renderSettings({ settings }, { save })
-    const cards = el.querySelectorAll('[data-local-agent]')
-    expect(cards).toHaveLength(36)
-    for (const card of Array.from(cards)) expect(card.querySelector('img')?.getAttribute('src')).toMatch(/^data:image\/svg\+xml,/)
-    expect(el.querySelector('[data-local-agent=trae]')?.textContent).toContain('Import only')
-    expect(Array.from(cards).map(card => card.getAttribute('data-local-agent'))).toContain('codex')
-    const codex = el.querySelector('[data-local-agent="codex"] button[role="switch"]') as HTMLButtonElement
-    await act(async () => { codex.click() })
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ enabledAgents: expect.not.arrayContaining(['codex']) }))
-  })
-})
-
 describe('settings update bar', () => {
   const currentUpdate = { currentVersion: '0.2.1', latestVersion: '0.2.1', updateAvailable: false, checkedAt: Date.now() }
 
-  it('places the settings workspace directly below the update bar', () => {
-    const el = renderSettings({ settings, update: currentUpdate })
+  it('shows the update bar above the settings only when there is an update', () => {
+    expect(renderSettings({ settings, update: currentUpdate }).querySelector('.dsh_ref_update_bar')).toBeNull()
+    act(() => { root!.unmount() }); host!.remove()
+    const el = renderSettings({ settings, update: { ...currentUpdate, latestVersion: '0.2.2', updateAvailable: true } })
     const header = el.querySelector('.dsh_ref_header')!
     const update = el.querySelector('.dsh_ref_update_bar')!
     const workspace = el.querySelector('.dsh_ref_workspace')!
@@ -281,20 +298,17 @@ describe('settings update bar', () => {
     expect(update.nextElementSibling).toBe(workspace)
   })
 
-  it('puts the GitHub repository link immediately to the right of check updates', async () => {
+  it('keeps the version, the update check, the guide and the repository link below the settings', async () => {
     const checkUpdate = vi.fn(async () => {})
-    const el = renderSettings({ settings, update: currentUpdate }, { checkUpdate })
-    const actions = el.querySelector('.dsh_ref_update_actions')!
-    const [check, github] = Array.from(actions.children)
-
-    expect(check?.textContent).toBe('Check for updates')
-    expect(github?.textContent).toBe('GitHub')
-    expect(github).toMatchObject({ tagName: 'A' })
-    expect((github as HTMLAnchorElement).href).toBe('https://github.com/Chael-Chael/dsh-reference-anything')
-    expect((github as HTMLAnchorElement).target).toBe('_blank')
-
-    await act(async () => { (check as HTMLButtonElement).click() })
+    const openGuide = vi.fn()
+    const el = renderSettings({ settings, update: currentUpdate }, { checkUpdate, openGuide })
+    const footer = el.querySelector('.dsh_ref_footer')!
+    expect(footer.textContent).toContain('v0.2.1')
+    expect(footer.querySelector('a')).toMatchObject({ href: 'https://github.com/Chael-Chael/dsh-reference-anything', target: '_blank' })
+    await act(async () => { buttonNamed(footer, 'Check for updates')!.click() })
     expect(checkUpdate).toHaveBeenCalledOnce()
+    act(() => { buttonNamed(footer, 'Show the guide again')!.click() })
+    expect(openGuide).toHaveBeenCalledOnce()
   })
 
   it('installs an available version only after confirmation', async () => {
@@ -327,55 +341,129 @@ describe('settings update bar', () => {
   it('shows the installed version release notes when up to date', async () => {
     const el = renderSettings({ settings, update: { ...currentUpdate, releaseNotes: 'Current release notes' } })
 
-    await act(async () => { Array.from(el.querySelectorAll<HTMLButtonElement>('.dsh_ref_update_actions button')).find(button => button.textContent === 'View release notes')!.click() })
+    await act(async () => { buttonNamed(el.querySelector('.dsh_ref_footer')!, 'View release notes')!.click() })
     expect(el.querySelector('.dsh_ref_update_notes')?.textContent).toContain('Current release notes')
   })
 })
 
-describe('local agent source selection', () => {
-  it('shows recognized conversation counts and lets each Agent choose a directory', async () => {
+describe('local agents', () => {
+  const found = [
+    { agent: 'claude-code' as const, conversations: 1207, detected: true, paths: ['/home/me/.claude/projects'] },
+    { agent: 'codex' as const, conversations: 0, detected: true },
+    { agent: 'trae' as const, conversations: 3, detected: true, readable: false },
+    { agent: 'cursor' as const, conversations: 0, detected: false },
+  ]
+  it('lists only the Agents found here, with their counts, and switches one off', async () => {
+    const save = vi.fn(async (_value: SettingsRecord) => {})
+    const details = openSource(renderSettings({ settings, agentStats: found }, { save }), 'agents')
+    const listed = Array.from(details.querySelectorAll<HTMLElement>('[data-local-agent]'))
+    expect(listed.map(item => item.dataset.localAgent)).toEqual(['claude-code', 'codex', 'trae'])
+    for (const item of listed) expect(item.querySelector('img')?.getAttribute('src')).toMatch(/^data:image\/svg\+xml,/)
+    expect(listed[0]!.textContent).toContain((1207).toLocaleString())
+    expect(listed[0]!.title).toBe('/home/me/.claude/projects')
+    expect(listed[2]!.textContent).toContain('Import only')
+    await act(async () => { toggleNamed(details, 'Codex')!.click() })
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ enabledAgents: settings.enabledAgents.filter(agent => agent !== 'codex') }))
+  })
+  it('keeps an Agent that is off in the list without a count, and one with its own folder', () => {
+    const agentStats = [{ agent: 'codex' as const, conversations: 0, detected: true }]
+    const el = renderSettings({ settings: { ...settings, enabledAgents: ['claude-code'], agentDirectories: { cursor: '/work/cursor' } }, agentStats })
+    const details = openSource(el, 'agents')
+    expect(Array.from(details.querySelectorAll<HTMLElement>('[data-local-agent]')).map(item => item.dataset.localAgent)).toEqual(['codex', 'cursor'])
+    expect(toggleNamed(details, 'Codex')!.getAttribute('aria-checked')).toBe('false')
+    expect(details.querySelector('[data-local-agent="codex"] .dsh_ref_line_count')).toBeNull()
+  })
+  it('adds an Agent from another folder', async () => {
     const pick = vi.fn(async (_agent: LocalAgent) => {})
-    const el = renderSettings({ settings, agentStats: [{ agent: 'claude-code', conversations: 7 }] }, { pickAgentDirectory: pick })
-    const card = el.querySelector<HTMLElement>('[data-local-agent="claude-code"]')!
-    expect(card.textContent).toContain('7chats')
-    await act(async () => { Array.from(card.querySelectorAll('button')).find(button => button.textContent === 'Custom location')!.click() })
-    expect(pick).toHaveBeenCalledWith('claude-code')
+    const details = openSource(renderSettings({ settings, agentStats: found }, { pickAgentDirectory: pick }), 'agents')
+    await choose(buttonNamed(details, 'Add from another folder…')!, 'Cursor')
+    expect(pick).toHaveBeenCalledWith('cursor')
   })
-  it('shows every supported agent and saves an explicit selection', async () => {
-    const saved: SettingsRecord[] = []
-    const el = renderSettings({ settings }, { save: async value => { saved.push(value) } })
-    const choices = el.querySelector('.dsh_ref_agent_choices .dsh_ref_selection_grid')!.querySelectorAll<HTMLButtonElement>('button[role="switch"]')
-    expect(choices).toHaveLength(36)
-    await act(async () => { choices[0]!.click() })
-    expect(saved.at(-1)?.enabledAgents).not.toContain('claude-code')
-    expect(saved.at(-1)?.enabledAgents).toHaveLength(35)
+  it('mentions Chat Import only while it needs something', async () => {
+    const upgrade = vi.fn(async () => {})
+    const ready = openSource(renderSettings({ settings, agentStats: found, chatImport: importReady }), 'agents')
+    expect(ready.textContent).not.toContain('dsh-chat-import')
+    act(() => { root!.unmount() }); host!.remove()
+    const missing = openSource(renderSettings({ settings, agentStats: found, chatImport: { ...importReady, state: 'unavailable', canUpgrade: true, version: '' } }, { upgradeChatImport: upgrade }), 'agents')
+    await act(async () => { buttonNamed(missing, 'Install dsh-chat-import')!.click() })
+    expect(upgrade).toHaveBeenCalledOnce()
   })
+})
 
-  it('places Agent and cloud-drive details in their own cards', async () => {
+describe('web platforms', () => {
+  const stats = [{ provider: 'claude' as const, conversations: 12, lastSyncedAt: '2026-01-01T00:00:00Z', status: 'ready' as const }]
+  const some: SettingsRecord = { ...settings, enabledProviders: ['chatgpt'], tokenAccounts: { kimi: 'account' } }
+  const platforms = (details: HTMLElement) => Array.from(details.querySelectorAll<HTMLElement>('[data-platform]')).map(item => item.dataset.platform)
+
+  it('lists the platforms in use and offers the others to connect', async () => {
+    const calls: unknown[] = []
+    const actions: SettingsActions = {
+      save: async value => { calls.push(['save', value.enabledProviders]) },
+      sync: async (providers, mode) => { calls.push(['sync', providers, mode]) },
+      tokenConnect: async (provider, disconnect) => { calls.push(['token', provider, disconnect]) },
+    }
+    const details = openSource(renderSettings({ settings: some, stats }, actions), 'conversations')
+    expect(platforms(details)).toEqual(['chatgpt', 'claude', 'kimi'])
+    await choose(buttonNamed(details, 'Connect a platform…')!, 'DeepSeek')
+    expect(calls).toEqual([['token', 'deepseek', false]])
+    calls.length = 0
+    await choose(buttonNamed(details, 'Connect a platform…')!, 'Gemini')
+    expect(calls).toEqual([['save', ['chatgpt', 'gemini']], ['sync', ['gemini'], 'incremental']])
+  })
+  it('asks before clearing or fully resyncing a platform', async () => {
+    const calls: unknown[] = []
+    const details = openSource(renderSettings({ settings: { ...some, enabledProviders: ['chatgpt', 'claude'] }, stats }, { sync: async (providers, mode) => { calls.push([providers, mode]) }, clearProvider: async provider => { calls.push(provider) } }), 'conversations')
+    const more = () => details.querySelector<HTMLButtonElement>('[data-platform="claude"] button[aria-label="More actions for Claude"]')!
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await choose(more(), en['provider.fullResync']); await choose(more(), en['storage.clearProvider'])
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(calls).toEqual([])
+    confirm.mockReturnValue(true)
+    await choose(more(), en['provider.fullResync']); await choose(more(), en['storage.clearProvider'])
+    expect(calls).toEqual([[['claude'], 'full'], 'claude'])
+  })
+  it('has one switch for updating the chat list by itself', async () => {
     const saved: SettingsRecord[] = []
-    const el = renderSettings({ settings, openListMounts: [
-      { id: '1', name: '/work', driver: 'OneDrive', enabled: true, status: 'ready' },
-      { id: '2', name: '/archive', driver: 'Aliyundrive', enabled: true, status: 'ready' },
-    ] }, { save: async value => { saved.push(value) } })
-    const providerGrid = el.querySelector('.dsh_ref_chat > .dsh_ref_provider_grid')!
-    const agentCard = el.querySelector('.dsh_ref_agent_sources')!
-    const driveCard = el.querySelector('.dsh_ref_drive_sources')!
-    const cloudSetup = el.querySelector('.dsh_ref_cloud')!
-    expect(agentCard.querySelectorAll('[data-local-agent]')).toHaveLength(36)
-    expect(driveCard.contains(providerGrid) || agentCard.contains(providerGrid)).toBe(false)
-    expect(driveCard.contains(cloudSetup)).toBe(true)
-    expect(driveCard.textContent).toContain('/work')
-    expect(driveCard.textContent).toContain('/archive')
+    const actions = { save: async (value: SettingsRecord) => { saved.push(value) } }
+    const el = renderSettings({ settings: some }, actions)
+    const auto = () => toggleNamed(row(el, 'conversations'), 'Keep the chat list up to date')!
+    openSource(el, 'conversations')
+    await act(async () => { auto().click() })
+    expect(saved[0]).toMatchObject({ autoSync: true, syncOnStartup: true })
+    // Someone who had only "when DSH starts" is not shown as off.
+    rerenderSettings({ settings: { ...some, syncOnStartup: true } }, actions)
+    expect(auto().getAttribute('aria-checked')).toBe('true')
+    await act(async () => { auto().click() })
+    expect(saved[1]).toMatchObject({ autoSync: false, syncOnStartup: false })
+  })
+  it('deletes stored chat text only after a confirmation that says so', async () => {
+    const save = vi.fn(async (_value: SettingsRecord) => {})
+    const details = openSource(renderSettings({ settings: { ...some, historyMode: 'offline-mirror' } }, { save }), 'conversations')
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const store = toggleNamed(details, 'Store chat text on this computer')!
+    await act(async () => { store.click() })
+    expect(confirm.mock.calls[0]?.[0]).toContain('deletes the web chat text')
+    expect(save).not.toHaveBeenCalled()
+    await act(async () => { store.click() })
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ historyMode: 'metadata-only' }))
+  })
+  it('asks the Host for the synced chats only when they are opened', async () => {
+    const browse = vi.fn(async () => {})
+    const details = openSource(renderSettings({ settings: some, stats }, { browse }), 'conversations')
+    expect(browse).not.toHaveBeenCalled()
+    await act(async () => { buttonNamed(details, 'Manage synced chats')!.click() })
+    expect(browse).toHaveBeenCalledOnce()
   })
 })
 
 describe('adapter viability repair', () => {
-  it('keeps only one-click setup in service actions because row actions already handle repairs', () => {
-    const el = renderSettings({ settings, health: healthyHealth })
-    const actions = el.querySelector('.dsh_ref_service_actions')!
-
-    expect(actions.querySelectorAll('button')).toHaveLength(1)
-    expect(actions.textContent).toBe('One-click setup')
+  it('says nothing about the connection while it works or is not needed', () => {
+    const working = openSource(renderSettings({ settings, health: healthyHealth }), 'conversations')
+    expect(working.querySelector('.dsh_ref_connection')).toBeNull()
+    act(() => { root!.unmount() }); host!.remove()
+    const broken = { ...healthyHealth, version: '', opencliCompatible: false }
+    const tokenOnly = openSource(renderSettings({ settings: { ...settings, enabledProviders: ['kimi'], tokenAccounts: { kimi: 'account' } }, health: broken }), 'conversations')
+    expect(tokenOnly.querySelector('.dsh_ref_connection')).toBeNull()
   })
 
   it('shows an import failure and offers a working repair action', async () => {
@@ -385,6 +473,7 @@ describe('adapter viability repair', () => {
       pluginError: "⚠ Plugin dsh-chat-history/chatgpt.js: Cannot find package '@jackwener/opencli'",
     }
     const el = renderSettings({ settings, health }, { install })
+    openSource(el, 'conversations')
     const adapterRow = Array.from(el.querySelectorAll('.dsh_ref_check')).find(row => row.textContent?.includes('Conversation adapter'))!
     const repair = Array.from(adapterRow.querySelectorAll('button')).find(button => button.textContent === 'Repair adapter') as HTMLButtonElement
 
@@ -501,22 +590,25 @@ describe('general settings editing', () => {
   const noop = async () => {}
 
   it.each([
-    ['showImport', 'Quick conversation import', true],
-    ['showSummary', 'Generate handoff summary', false],
-    ['skipConfirmation', 'Confirm conversation import', false],
+    ['showSummary', 'Show "Generate handoff summary"', false],
+    ['skipConfirmation', 'Confirm before importing', false],
   ] as const)('saves and restores the %s local-agent action switch', async (key, label, initialValue) => {
     const saved: SettingsRecord[] = []
     const initial = { ...settings, picker: defaultPickerSettings() }
     const actions = { save: async (value: SettingsRecord) => { saved.push(value) } }
-    const el = renderSettings({ settings: initial }, actions)
-    const toggle = () => el.querySelector<HTMLButtonElement>(`.dsh_ref_agents_section button[role="switch"][aria-label="${label}"]`)!
+    const el = renderSettings({ settings: initial, chatImport: importReady }, actions)
+    openAdvanced(el)
+    const toggle = () => toggleNamed(el, label)!
     const checked = key === 'skipConfirmation' ? !initialValue : initialValue
-    expect(toggle().closest('.dsh_ref_agent_actions')?.textContent).toContain('dsh-chat-import')
     expect(toggle().getAttribute('aria-checked')).toBe(String(checked))
     await act(async () => { toggle().click() })
     expect(saved[0]?.picker).toEqual({ ...initial.picker, agents: { ...initial.picker.agents, [key]: !initialValue } })
-    rerenderSettings({ settings: saved[0]! }, actions)
+    rerenderSettings({ settings: saved[0]!, chatImport: importReady }, actions)
     expect(toggle().getAttribute('aria-checked')).toBe(String(!checked))
+  })
+  it('leaves the import switches out while nothing can be imported', () => {
+    const advanced = renderAdvanced({ settings, chatImport: { ...importReady, state: 'unavailable' } })
+    expect(toggleNamed(advanced, 'Confirm before importing')).toBeNull()
   })
 
   it('saves the local-plugin switch off and on without changing other sources', async () => {
@@ -534,12 +626,20 @@ describe('general settings editing', () => {
     expect(saved[1]?.picker).toEqual(initial.picker)
   })
 
-  it('orders the source sections like the @ groups', () => {
-    const base = defaultPickerSettings()
-    const picker = { ...base, conversations: { ...base.conversations, order: 1 }, plugins: { ...base.plugins, order: 2 }, drives: { ...base.drives, order: 3 }, agents: { ...base.agents, order: 4 } }
-    const el = renderSettings({ settings: { ...settings, picker }, loadedSources: ['file', 'web-chat', 'local-plugin', 'local-agent', 'cloud-drive', 'menu'] })
-    const order = Array.from(el.querySelectorAll('.dsh_ref_chat_section, .dsh_ref_plugin_section, .dsh_ref_drive_section, .dsh_ref_agents_section')).map(node => node.className.match(/dsh_ref_(\w+)_section/u)?.[1])
-    expect(order).toEqual(['chat', 'plugin', 'drive', 'agents'])
+  it('moves a source with the arrow keys and keeps the focus on it', async () => {
+    const saved: SettingsRecord[] = []
+    const initial = { ...settings, picker: defaultPickerSettings() }
+    const actions = { save: async (value: SettingsRecord) => { saved.push(value) } }
+    const el = renderSettings({ settings: initial }, actions)
+    const ids = () => Array.from(el.querySelectorAll<HTMLElement>('[data-picker-id]')).map(item => item.dataset.pickerId)
+    expect(ids().slice(0, 3)).toEqual(['files', 'agents', 'sessions'])
+    const press = async (id: string, key: string) => { await act(async () => { row(el, id).querySelector('.dsh_ref_picker_drag_handle')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) }) }
+    await press('files', 'ArrowUp')
+    expect(saved).toHaveLength(0)
+    await press('files', 'ArrowDown')
+    rerenderSettings({ settings: saved[0]! }, actions)
+    expect(ids().slice(0, 3)).toEqual(['agents', 'files', 'sessions'])
+    expect(document.activeElement?.closest('[data-picker-id]')?.getAttribute('data-picker-id')).toBe('files')
   })
 
   it('moves a source switch at once and shows progress until the Host reloads it', async () => {
@@ -549,80 +649,92 @@ describe('general settings editing', () => {
     const actions = { setGroupPlugin: (group: string, enabled: boolean) => { calls.push([group, enabled]); return pending.promise } }
     const loaded = ['file', 'local-plugin', 'local-agent', 'menu']
     const el = renderSettings({ settings: initial, loadedSources: loaded }, actions)
-    const row = () => el.querySelector<HTMLElement>('[data-picker-id="plugins"] .dsh_ref_picker_toggle')!
-    const toggle = () => row().querySelector<HTMLButtonElement>('button[role="switch"]')!
-    expect(el.querySelector('.dsh_ref_plugin_section')).not.toBeNull()
+    const line = () => el.querySelector<HTMLElement>('[data-picker-id="agents"] .dsh_ref_picker_toggle')!
+    const toggle = () => line().querySelector<HTMLButtonElement>('button[role="switch"]')!
+    openSource(el, 'agents')
 
     await act(async () => { toggle().click() })
     expect(toggle().getAttribute('aria-checked')).toBe('false')
     expect(toggle().disabled).toBe(true)
-    expect(row().getAttribute('aria-busy')).toBe('true')
-    expect(row().querySelector('[role="status"]')?.textContent).toBe(en['settings.sourceDisabling'])
-    expect(el.querySelector('.dsh_ref_plugin_section')?.classList.contains('is_source_pending')).toBe(true)
+    expect(line().getAttribute('aria-busy')).toBe('true')
+    expect(line().querySelector('[role="status"]')?.textContent).toBe(en['settings.sourceDisabling'])
+    expect(row(el, 'agents').querySelector('.dsh_ref_picker_details')?.classList.contains('is_source_pending')).toBe(true)
     await act(async () => { toggle().click() })
-    expect(calls).toEqual([['plugins', false]])
+    expect(calls).toEqual([['agents', false]])
 
-    rerenderSettings({ settings: initial, loadedSources: loaded.filter(id => id !== 'local-plugin') }, actions)
+    rerenderSettings({ settings: initial, loadedSources: loaded.filter(id => id !== 'local-agent') }, actions)
     await act(async () => { pending.resolve(true); await pending.promise })
-    expect(row().classList.contains('is_pending')).toBe(false)
+    expect(line().classList.contains('is_pending')).toBe(false)
     expect(toggle().disabled).toBe(false)
     expect(toggle().getAttribute('aria-checked')).toBe('false')
-    expect(el.querySelector('.dsh_ref_plugin_section')).toBeNull()
+    expect(row(el, 'agents').querySelector('.dsh_ref_picker_details, .dsh_ref_picker_expand')).toBeNull()
   })
 
   it('omits web chat thinking by default and saves the choice to include it', async () => {
     const saved: SettingsRecord[] = []
-    const el = renderSettings({ settings }, { save: async value => { saved.push(value) } })
-    const trigger = el.querySelector<HTMLButtonElement>('button[aria-label="Include thinking in references"]')!
-    expect(trigger.textContent).toBe('Omit (recommended)')
-    act(() => { trigger.click() })
-    const include = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="menuitem"], [role="option"]')).find(item => item.textContent === 'Include')!
-    await act(async () => { include.click() })
+    const thinking = toggleNamed(renderAdvanced({ settings }, { save: async value => { saved.push(value) } }), 'Include thinking in references')!
+    expect(thinking.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { thinking.click() })
     expect(saved.at(-1)?.includeThinking).toBe(true)
   })
 
-  it('defaults the chat history range to unlimited and saves days or unlimited', async () => {
+  it('keeps every chat by default and asks before a shorter range deletes some', async () => {
     const saved: SettingsRecord[] = []
-    const el = renderSettings({ settings }, { save: async value => { saved.push(value) } })
-    const input = el.querySelector<HTMLInputElement>('input[aria-label="Sync conversations from the last N days"]')!
-
+    const actions = { save: async (value: SettingsRecord) => { saved.push(value) } }
+    const el = renderSettings({ settings }, actions)
+    const input = openAdvanced(el).querySelector<HTMLInputElement>('input[aria-label="Days of web chats to keep"]')!
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
     expect(input.value).toBe('')
-    expect(input.placeholder).toBe('Unlimited')
-    await act(async () => { setNativeValue(input, '60'); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    expect(input.placeholder).toBe('No limit')
+
+    await act(async () => { type(input, '60') })
+    expect(confirm.mock.calls[0]?.[0]).toContain('deleted from this computer')
+    expect(saved).toEqual([])
+    expect(input.value).toBe('')
+
+    await act(async () => { type(input, '60') })
     expect(saved.at(-1)?.syncHistoryDays).toBe(60)
-    await act(async () => { setNativeValue(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    rerenderSettings({ settings: { ...settings, syncHistoryDays: 60 } }, actions)
+    confirm.mockClear()
+    await act(async () => { type(input, '0') })
+    expect(input.value).toBe('60')
+    await act(async () => { type(input, '90') })
+    expect(saved.at(-1)?.syncHistoryDays).toBe(90)
+    await act(async () => { type(input, '') })
     expect(saved.at(-1)?.syncHistoryDays).toBeNull()
+    expect(confirm).not.toHaveBeenCalled()
+    await act(async () => { type(input, '30') })
+    expect(confirm).toHaveBeenCalledOnce()
   })
 
-  it('allows a picker limit to be temporarily empty, then validates it on commit', () => {
+  it('switches the menu between short groups and everything at once', async () => {
     const saved: SettingsRecord[] = []
-    const current: SettingsSnapshot = { settings: { ...settings, picker: defaultPickerSettings() }, loading: true }
-    const useScope = ((selector: (value: SettingsSnapshot) => unknown) => selector(current)) as never
-    const el = render(<ConversationSettings close={() => {}} useWorkspaces={(() => []) as never} useScope={useScope} save={async value => { saved.push(value) }} sync={noop} cancel={noop} refresh={noop} setupAll={noop} discoverOpenCli={noop} installOpenCli={noop} useProfile={noop} install={noop} restartDaemon={noop} checkUpdate={noop} installUpdate={noop} browse={noop} deleteConversation={noop} clearProvider={noop} refreshStats={noop} t={t} />)
-    const input = el.querySelector('.dsh_ref_picker_limit input') as HTMLInputElement
-
-    act(() => { setNativeValue(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })) })
-    expect(input.value).toBe('')
-    expect(saved).toHaveLength(0)
-    act(() => { input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
-    expect(input.value).toBe('6')
-    expect(saved).toHaveLength(0)
-
-    act(() => { setNativeValue(input, '12'); input.dispatchEvent(new Event('input', { bubbles: true })) })
-    act(() => { input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
-    expect(saved.at(-1)?.picker?.files.limit).toBe(12)
-  })
-
-  it('switches the picker from collapse controls to native DSH scrolling', async () => {
-    const saved: SettingsRecord[] = []
-    const current: SettingsSnapshot = { settings: { ...settings, picker: defaultPickerSettings() }, loading: true }
-    const useScope = ((selector: (value: SettingsSnapshot) => unknown) => selector(current)) as never
-    const el = render(<ConversationSettings close={() => {}} useWorkspaces={(() => []) as never} useScope={useScope} save={async value => { saved.push(value) }} sync={noop} cancel={noop} refresh={noop} setupAll={noop} discoverOpenCli={noop} installOpenCli={noop} useProfile={noop} install={noop} restartDaemon={noop} checkUpdate={noop} installUpdate={noop} browse={noop} deleteConversation={noop} clearProvider={noop} refreshStats={noop} t={t} />)
-    const trigger = el.querySelector<HTMLButtonElement>('.dsh_ref_render_mode .dsh_ref_menu_trigger')!
-    await act(async () => { trigger.click() })
-    const option = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'No collapse (native)')!
-    await act(async () => { option.click() })
+    const all = toggleNamed(renderAdvanced({ settings: { ...settings, picker: defaultPickerSettings() } }, { save: async value => { saved.push(value) } }), 'Show all results in the @ menu at once')!
+    await act(async () => { all.click() })
     expect(saved.at(-1)?.picker?.displayMode).toBe('native-scroll')
+  })
+
+  it('sets a shortcut for a group and for one Agent in it', async () => {
+    const saved: SettingsRecord[] = []
+    const advanced = renderAdvanced({ settings: { ...settings, picker: defaultPickerSettings() }, agentStats: [{ agent: 'codex', conversations: 1, detected: true }] }, { save: async value => { saved.push(value) } })
+    const field = () => advanced.querySelector<HTMLInputElement>('input[aria-label^="Shortcut"]')!
+    const trigger = advanced.querySelector<HTMLButtonElement>('button[aria-label="Shortcut"]')!
+    await act(async () => { type(field(), '@f: x') })
+    expect(saved.at(-1)?.picker?.files.shortcut).toBe('fx')
+    await choose(trigger, 'Codex')
+    await act(async () => { type(field(), 'cx, cdx') })
+    expect(saved.at(-1)?.picker?.agents.sourceAliases).toEqual({ codex: ['cx', 'cdx'] })
+  })
+
+  it('offers defaults only for changed options that lost their control', async () => {
+    const saved: SettingsRecord[] = []
+    const picker = defaultPickerSettings()
+    expect(buttonNamed(renderAdvanced({ settings: { ...settings, picker } }), 'Restore defaults')).toBeUndefined()
+    act(() => { root!.unmount() }); host!.remove()
+    const changed = { ...settings, autoSyncMinutes: 15, picker: { ...picker, files: { ...picker.files, limit: 12, shortcut: 'f' }, groups: { notes: { ...picker.files, sort: 'name' as const } } } }
+    const advanced = renderAdvanced({ settings: changed }, { save: async value => { saved.push(value) } })
+    await act(async () => { buttonNamed(advanced, 'Restore defaults')!.click() })
+    expect(saved).toEqual([{ ...changed, autoSyncMinutes: 60, picker: { ...picker, files: { ...picker.files, shortcut: 'f' }, groups: { notes: picker.files } } }])
   })
 
   it('starts a source-writing chat from the banner and leaves settings', () => {
@@ -661,25 +773,16 @@ describe('viability recovery actions', () => {
     expect(quickRefreshOnOpen).toHaveBeenCalledOnce()
   })
 
-  it('shows a connected extension as not yet connectivity-verified after a quiet check', () => {
+  it('does not report a connected extension as a problem after a quiet check', () => {
     const health = { ...healthyHealth, connectivityChecked: false, connectivityOk: false }
-    const el = renderSettings({ settings, loading: false, health })
-    const row = Array.from(el.querySelectorAll('.dsh_ref_check')).find(item => item.textContent?.includes('Extension connected; connectivity not verified'))!
-    expect(row.querySelector('span')?.classList.contains('is_neutral')).toBe(true)
-    expect(row.querySelector('span')?.textContent).toBe('•')
-    expect(row.querySelector('small')?.classList.contains('is_warning')).toBe(false)
-  })
-
-  it('disables setup while settings data is still loading', () => {
-    const el = renderSettings({ settings, loading: true })
-    const button = Array.from(el.querySelectorAll('button')).find(item => item.textContent === 'One-click setup') as HTMLButtonElement
-    expect(button.disabled).toBe(true)
+    expect(openSource(renderSettings({ settings, loading: false, health }), 'conversations').querySelector('.dsh_ref_check')).toBeNull()
   })
 
   it('offers a nonblocking extension upgrade and opens official Releases', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue({ opener: window } as unknown as Window)
     const health = { ...healthyHealth, extensionUpdateAvailable: true, latestExtensionVersion: '1.0.25', extensionCompatible: true }
     const el = renderSettings({ settings, loading: false, health })
+    openSource(el, 'conversations')
     expect(el.querySelector('.dsh_ref_check>span.is_update')).not.toBeNull()
     const upgrade = Array.from(el.querySelectorAll('button')).find(item => item.textContent === 'Official Releases')!
     const store = Array.from(el.querySelectorAll('button')).find(item => item.textContent === 'Open extension store')!
@@ -689,13 +792,14 @@ describe('viability recovery actions', () => {
     expect(open).toHaveBeenLastCalledWith('https://github.com/jackwener/OpenCLI/releases', '_blank')
     open.mockReturnValue(null)
     await act(async () => { upgrade.click() })
-    expect(el.querySelector('.dsh_ref_store_fallback a')?.getAttribute('href')).toBe('https://github.com/jackwener/OpenCLI/releases')
+    expect(el.querySelector('.dsh_ref_connection a')?.getAttribute('href')).toBe('https://github.com/jackwener/OpenCLI/releases')
     const sync = Array.from(el.querySelectorAll('button')).find(item => item.textContent === 'Sync enabled sources now')!
     expect(sync.disabled).toBe(false)
   })
 
   it('blocks sync only for an explicitly incompatible extension', () => {
     const el = renderSettings({ settings, loading: false, health: { ...healthyHealth, extensionCompatible: false } })
+    openSource(el, 'conversations')
     expect(el.textContent).toContain('is incompatible with OpenCLI')
     expect(Array.from(el.querySelectorAll('button')).find(item => item.textContent === 'Official Releases')).toBeDefined()
     expect(Array.from(el.querySelectorAll('button')).find(item => item.textContent === 'Sync enabled sources now')?.disabled).toBe(true)
@@ -703,10 +807,11 @@ describe('viability recovery actions', () => {
 
   it('offers a recheck for an unknown version without claiming incompatibility', () => {
     const el = renderSettings({ settings, loading: false, health: { ...healthyHealth, extensionVersion: undefined } })
-    const row = Array.from(el.querySelectorAll('.dsh_ref_check')).find(item => item.textContent?.includes('Connected (version unknown)'))!
-    expect(row.querySelector('span')?.classList.contains('is_neutral')).toBe(true)
-    expect(row.querySelector('button')?.textContent).toBe('Recheck setup')
-    expect(row.textContent).not.toContain('incompatible')
+    openSource(el, 'conversations')
+    const check = Array.from(el.querySelectorAll('.dsh_ref_check')).find(item => item.textContent?.includes('Connected (version unknown)'))!
+    expect(check.querySelector('span')?.classList.contains('is_neutral')).toBe(true)
+    expect(check.querySelector('button')?.textContent).toBe('Recheck setup')
+    expect(check.textContent).not.toContain('incompatible')
   })
 
   it('opens the extension store synchronously before setup starts', async () => {
@@ -717,6 +822,7 @@ describe('viability recovery actions', () => {
     })
     const health = { ...healthyHealth, extensionConnected: false, extensionState: 'disconnected' as const, connectivityOk: false }
     const el = renderSettings({ settings, loading: false, health }, { setupAll: async opened => { order.push(`setup:${String(opened)}`) } })
+    openSource(el, 'conversations')
     const button = Array.from(el.querySelectorAll('button')).find(item => item.textContent === 'One-click setup') as HTMLButtonElement
 
     await act(async () => { button.click() })
@@ -727,9 +833,10 @@ describe('viability recovery actions', () => {
     let calls = 0
     let release: (() => void) | undefined
     const pending = new Promise<void>(resolve => { release = resolve })
-    const el = renderSettings({ settings, loading: false, health: healthyHealth }, {
+    const el = renderSettings({ settings, loading: false, health: { ...healthyHealth, daemonRunning: false } }, {
       setupAll: async () => { calls++; await pending },
     })
+    openSource(el, 'conversations')
     const button = Array.from(el.querySelectorAll('button')).find(item => item.textContent === 'One-click setup') as HTMLButtonElement
 
     act(() => { button.click(); button.click() })
@@ -741,10 +848,11 @@ describe('viability recovery actions', () => {
     vi.spyOn(window, 'open').mockReturnValue(null)
     const health = { ...healthyHealth, extensionConnected: false, extensionState: 'disconnected' as const, connectivityOk: false }
     const el = renderSettings({ settings, loading: false, health })
+    openSource(el, 'conversations')
     const button = Array.from(el.querySelectorAll('button')).find(item => item.textContent === 'One-click setup') as HTMLButtonElement
 
     await act(async () => { button.click() })
-    expect(el.querySelector('.dsh_ref_store_fallback a')?.textContent).toBe('Open extension store')
+    expect(el.querySelector('.dsh_ref_connection a')?.textContent).toBe('Open extension store')
   })
 
   it('offers installation and discovery when OpenCLI is missing', async () => {
@@ -757,6 +865,7 @@ describe('viability recovery actions', () => {
     const el = renderSettings({ settings, loading: false, health }, {
       installOpenCli: async () => { called.push('install') }, discoverOpenCli: async () => { called.push('discover') },
     })
+    openSource(el, 'conversations')
     const row = el.querySelector('.dsh_ref_check') as HTMLElement
     const buttons = Array.from(row.querySelectorAll('button')) as HTMLButtonElement[]
 
@@ -772,6 +881,7 @@ describe('viability recovery actions', () => {
       { id: 'personal-id', alias: 'personal', connected: true, isDefault: false },
     ]
     const el = renderSettings({ settings, loading: false, health, profiles }, { useProfile: async profile => { selected.push(profile) } })
+    openSource(el, 'conversations')
     const trigger = el.querySelector<HTMLButtonElement>('.dsh_ref_check_profile .dsh_ref_menu_trigger')!
     await act(async () => { trigger.click() })
     const option = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'work')!

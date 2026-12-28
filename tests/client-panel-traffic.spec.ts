@@ -203,15 +203,10 @@ it('shares recommendation candidates between sessions of one workspace', async (
   expect(host.count('agentSearch')).toBe(2)
 })
 
-it('shows the plugin count without waiting for a cold transcript scan', async () => {
-  let release!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
-  const host = await mount({ agentStats: async () => { await gate; return ok([]) }, localPlugins: () => ok([{}, {}]) })
-  const whileScanning = host.state().pluginCount
-  release()
+it('does not fetch a plugin catalogue for the settings panel', async () => {
+  const host = await mount()
   await vi.waitFor(() => expect(host.state().agentStats).toEqual([]))
-  expect(whileScanning).toBe(2)
-  expect(host.state().pluginCount).toBe(2)
+  expect(host.count('localPlugins')).toBe(0)
 })
 
 it('keeps the menu and Agent choices when an account is connected', async () => {
