@@ -11,6 +11,7 @@ import { AgentLogo, KUBAI_COLOR_PRESETS, PickerSourceLogo, ProviderLogo } from '
 import { type REFERENCE_ANYTHING_NS } from './locale.ts'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import { openCliStateDetail, daemonStateDetail, adapterStateDetail, extensionStateDetail, OPENCLI_EXTENSION_STORE_URL, OPENCLI_RELEASES_URL, openExtensionStore, setupReady, type SetupStage } from './health.ts'
+import { REFERENCE_ANYTHING_LOGO } from './logo.ts'
 import { HOST_GROUPS, hostSourceLoaded } from './source-registry.ts'
 
 /** Current query/filter/page of the "Manage synced conversations" list, plus its last fetched page. */
@@ -167,7 +168,6 @@ function SourceAliasIcon({ source, keyName }: { source: PickerSource; keyName: s
   if (source === 'agents' && ALL_LOCAL_AGENTS.includes(keyName as LocalAgent)) return <AgentLogo agent={keyName as LocalAgent} />
   return <PickerSourceLogo kind="drive" />
 }
-const REFERENCE_ANYTHING_LOGO = '__REFERENCE_ANYTHING_LOGO_DATA_URI__'
 const GITHUB_REPOSITORY_URL = 'https://github.com/Chael-Chael/dsh-reference-anything'
 export function ConversationSettings({ useScope, save, sync, tokenConnect, cancel, refresh, refreshOpenList = async () => undefined, quickRefreshOnOpen, setupAll, discoverOpenCli, installOpenCli, useProfile, install, restartDaemon, checkUpdate, installUpdate, refreshChatImport, upgradeChatImport, browse, deleteConversation, clearProvider, clearRemoteMissing, clearOldAccounts, refreshStats, openListInstall = async () => undefined, openListUpgrade = async () => undefined, openListConnectExternal = async () => undefined, openListDisconnect = async () => undefined, openListCreateMount = async () => undefined, openListDisableMount = async () => undefined, openListRemoveMount = async () => undefined, openListReindex = async () => ({ supported: false }), pickCloudDriveDownloadDirectory, pickAgentDirectory, openCloudDriveDownloadDirectory, setGroupPlugin, registeredGroups, writeSource, close, releaseIntro, t }: SettingsProps) {
   const state = useScope(value => value)

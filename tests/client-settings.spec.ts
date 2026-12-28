@@ -1,5 +1,6 @@
 import { AGENT_ICON_SVG, AGENT_ICON_MONO_URI } from '../src/client/agent-icons.ts'
 import { describe, expect, it } from 'vitest'
+import { REFERENCE_ANYTHING_LOGO } from '../src/client/logo.ts'
 import { defaultPickerSettings, pickerSettingsSchema, samePickerSettings, settingsRecordSchema } from '../src/wire.ts'
 import { OPENCLI_EXTENSION_STORE_URL, runSetupSequence, setupReady } from '../src/client/health.ts'
 import type { Health } from '../src/client/remote.ts'
@@ -193,3 +194,11 @@ describe('browser extension install', () => {
   })
 })
 
+describe('settings header logo', () => {
+  it('inlines an icon sized for its 36px slot, not the README artwork', () => {
+    const png = Buffer.from(REFERENCE_ANYTHING_LOGO.replace('data:image/png;base64,', ''), 'base64')
+    expect(png.subarray(1, 4).toString()).toBe('PNG')
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([128, 128])
+    expect(REFERENCE_ANYTHING_LOGO.length).toBeLessThan(32_000)
+  })
+})
