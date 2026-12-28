@@ -28,8 +28,11 @@ parallel calls; string arguments and result text remain unchanged.
 Reading one OpenCode (both table layouts), Goose, Crush or Hermes session skips the
 other sessions of the same database: they are neither loaded nor parsed, so a
 malformed row fails only its own session. MiMo Code and TeleAgent share the OpenCode
-reader and gain the same, as do Kilo Code, ZCode and Zed (whose compressed rows are still
-loaded, but only the selected one is decompressed). OpenCowork still reads every session.
+reader and gain the same, as do Kilo Code, ZCode, openCoWork and Zed (whose compressed
+rows are still loaded, but only the selected one is decompressed).
+
+Upstream names an openCoWork source session `legacy-<id>` or `next-<id>`, while its scanner
+lists the plain id. The patch keeps the plain id, so listed and saved references open.
 
 The 0.26.3 snapshot adds Copilot VS Code, Copilot CLI and Doubao Desktop.
 Doubao reads cached local IndexedDB bodies only. Its directory entries must be
