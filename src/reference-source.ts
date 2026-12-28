@@ -276,9 +276,15 @@ function decodeToken(value: string): Token {
 
 /** Short, stable fingerprint of a revision or listing (FNV-1a 64, hex). */
 export function fingerprint(value: string): string {
-  let hash = 0xcbf29ce484222325n
-  for (const byte of new TextEncoder().encode(value)) { hash ^= BigInt(byte); hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn }
-  return hash.toString(16).padStart(16, '0')
+  // Two 32-bit halves instead of a BigInt per byte: a whole document or listing goes through here.
+  // The prime is 2^40 + 435, and low * 435 stays exact in a double.
+  let high = 0xcbf29ce4, low = 0x84222325
+  for (const byte of new TextEncoder().encode(value)) {
+    const mixed = (low ^ byte) >>> 0, product = mixed * 435
+    high = (Math.imul(high, 435) + Math.floor(product / 0x100000000) + (mixed << 8)) >>> 0
+    low = product >>> 0
+  }
+  return high.toString(16).padStart(8, '0') + low.toString(16).padStart(8, '0')
 }
 
 // ---------------------------------------------------------------------------
@@ -399,6 +405,27 @@ function streamOf(doc: ReferenceDoc, key: string | undefined): { items: readonly
   return { items: child.content ?? [], marked: new Set() }
 }
 
+/** Code points in `text`, counting at most `limit`, and the UTF-16 index just after them; builds no array. */
+function codePoints(text: string, limit = Infinity, end = text.length): { count: number; index: number } {
+  let count = 0, index = 0
+  while (index < end && count < limit) {
+    const unit = text.charCodeAt(index)
+    const pair = unit >= 0xd800 && unit <= 0xdbff && index + 1 < end && (text.charCodeAt(index + 1) & 0xfc00) === 0xdc00
+    index += pair ? 2 : 1
+    count++
+  }
+  return { count, index }
+}
+
+/**
+ * The part of `text` a budget could hold, split into code points. A UTF-16 unit takes at least one
+ * output byte, so text beyond the budget never fits. Callers use at most all but the last entry,
+ * which for a longer text only marks that more follows (and may be half a surrogate pair).
+ */
+function fitWindow(text: string, budget: number): string[] {
+  return Array.from(text.length > budget ? text.slice(0, budget + 1) : text)
+}
+
 /** Fit records from position (index, offset) into the budget; split a long record rather than skip it. */
 function pageText(base: Omit<ReferenceTextResult, 'content' | 'next'>, items: readonly ReferenceDocItem[], marked: ReadonlySet<number>,
   start: number, offset: number, limit: number, budget: number, tokenAt: (index: number, offset?: number) => string,
@@ -413,21 +440,25 @@ function pageText(base: Omit<ReferenceTextResult, 'content' | 'next'>, items: re
   if (measure(page()) > budget) throw referenceError('BUDGET_EXCEEDED', 'The result metadata alone exceeds the output budget.')
   for (let index = start; index < items.length; index++) {
     const from = index === start ? offset : 0
-    const chars = Array.from(items[index]!.text)
-    if (from > 0 && from >= chars.length) continue
+    const text = items[index]!.text, skipped = from > 0 ? codePoints(text, from).index : 0
+    if (from > 0 && skipped >= text.length) continue
     if (content.length >= limit) { next = tokenAt(index); break }
-    content.push(row(index, chars.slice(from).join(''), from)); next = index + 1 < items.length ? tokenAt(index + 1) : null
-    if (measure(page()) <= budget) continue
-    content.pop()
+    const rest = skipped > 0 ? text.slice(skipped) : text
+    if (rest.length <= budget) {
+      content.push(row(index, rest, from)); next = index + 1 < items.length ? tokenAt(index + 1) : null
+      if (measure(page()) <= budget) continue
+      content.pop()
+    }
     // Reserve a complete continuation before deciding how much text fits.
-    let low = 0, high = chars.length - from - 1
+    const chars = fitWindow(rest, budget)
+    let low = 0, high = chars.length - 1
     const fits = (length: number) => {
-      content.push(row(index, chars.slice(from, from + length).join(''), from)); next = tokenAt(index, from + length)
+      content.push(row(index, chars.slice(0, length).join(''), from)); next = tokenAt(index, from + length)
       const size = measure(page()); content.pop(); return size <= budget
     }
     while (low < high) { const mid = Math.ceil((low + high) / 2); if (fits(mid)) low = mid; else high = mid - 1 }
     if (low > 0 && fits(low)) {
-      content.push(row(index, chars.slice(from, from + low).join(''), from)); next = tokenAt(index, from + low)
+      content.push(row(index, chars.slice(0, low).join(''), from)); next = tokenAt(index, from + low)
       return page()
     }
     next = tokenAt(index, from)
@@ -555,9 +586,12 @@ export function defineReferenceSource(definition: ReferenceSourceDefinition): Re
         const text = items[index]!.text, at = text.indexOf(query)
         if (at < 0) continue
         if (result.hits.length >= limit) { result.next = tokenAt(index, undefined, true); return fitted(result, call.budget) }
-        const offset = Array.from(text.slice(0, at)).length, chars = Array.from(text)
+        const offset = codePoints(text, Infinity, at).count, first = Math.max(0, offset - EXCERPT)
+        const from = codePoints(text, first).index
+        // Two units per code point always cover the excerpt.
+        const span = offset - first + Array.from(query).length + EXCERPT
         result.hits.push({ source, id, args: { next: tokenAt(index, offset) },
-          excerpt: chars.slice(Math.max(0, offset - EXCERPT), offset + Array.from(query).length + EXCERPT).join('') })
+          excerpt: Array.from(text.slice(from, from + 2 * span)).slice(0, span).join('') })
         // Measure with the continuation that would follow this hit.
         result.next = index + 1 < items.length ? tokenAt(index + 1, undefined, true) : null
         if (referenceBytes(result) > call.budget) {
@@ -591,7 +625,7 @@ export function defineReferenceSource(definition: ReferenceSourceDefinition): Re
         if (token.k !== 'c' || token.s || token.c !== key) throw referenceError('INVALID_ARGS', 'next belongs to another operation or object.')
         if (token.r !== revision) throw referenceError('REVISION_CHANGED', 'The object changed since this position was issued; read it again without next.', 'restart')
         start = token.i; offset = token.o ?? 0
-        if (start > items.length || (start < items.length && offset > Array.from(items[start]!.text).length)) throw referenceError('INVALID_ARGS', 'next points past the end of this object.')
+        if (start > items.length || (start < items.length && codePoints(items[start]!.text, offset).count < offset)) throw referenceError('INVALID_ARGS', 'next points past the end of this object.')
       }
       const tokenAt = (index: number, at?: number) => encodeToken({ k: 'c', r: revision, ...(key !== undefined ? { c: key } : {}), i: index, ...(at ? { o: at } : {}) })
       const base = { as: 'text' as const, source, id, title: shortTitle(child?.title ?? doc.title), total: items.length, ...noticeOf(doc) }
@@ -608,12 +642,14 @@ export function defineReferenceSource(definition: ReferenceSourceDefinition): Re
       for (let index = items.length - 1; index >= 0; index--) {
         const item: ReferenceTextItem = { n: index + 1, ...(items[index]!.role ? { role: items[index]!.role } : {}), text: items[index]!.text,
           ...(marked.has(index + 1) ? { children: true as const } : {}) }
-        content.unshift(item)
-        if (measure(preview()) <= budget) continue
-        content.shift()
+        if (item.text.length <= budget) {
+          content.unshift(item)
+          if (measure(preview()) <= budget) continue
+          content.shift()
+        }
         if (content.length) break
         // The newest record alone is too long: show its beginning, the model reads the rest.
-        const chars = Array.from(item.text)
+        const chars = fitWindow(item.text, budget)
         let low = 0, high = chars.length - 1
         const fits = (length: number) => { content.unshift({ ...item, text: chars.slice(0, length).join('') }); const ok = measure(preview()) <= budget; content.shift(); return ok }
         while (low < high) { const mid = Math.ceil((low + high) / 2); if (fits(mid)) low = mid; else high = mid - 1 }
