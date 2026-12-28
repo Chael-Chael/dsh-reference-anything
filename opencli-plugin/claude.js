@@ -27,7 +27,8 @@ const historyScript = String.raw`async function (args) {
       if (response.status === 429) return JSON.stringify({ ok: false, code: 'RATE_LIMIT' })
       if (!response.ok) throw new Error('history HTTP ' + response.status)
       const payload = await response.json()
-      const items = Array.isArray(payload) ? payload : payload.items || payload.chat_conversations || []
+      const items = Array.isArray(payload) ? payload : payload.items || payload.chat_conversations
+      if (!Array.isArray(items)) throw new Error('invalid history response')
       const pageStart = rows.length
       for (const item of items) {
         const id = String(item.uuid || item.id || '')
@@ -42,13 +43,14 @@ const historyScript = String.raw`async function (args) {
       }
       if (items.length < 100) break
       if (stopEarly(rows.slice(pageStart))) break
+      if (page === 499) throw new Error('incomplete history pagination')
       offset += items.length
     }
     return JSON.stringify({ ok: true, rows })
   } catch (error) {
     if (error && error.code === 'AUTH') return JSON.stringify({ ok: false, code: 'AUTH' })
     const links = Array.from(document.querySelectorAll('a[href*="/chat/"]'))
-    const seen = new Set()
+    const seen = new Set(rows.map(row => row.id))
     for (const link of links) {
       const match = link.href.match(/\/chat\/([^/?#]+)/)
       if (!match || seen.has(match[1])) continue
@@ -57,7 +59,7 @@ const historyScript = String.raw`async function (args) {
         title: (link.textContent || '').trim() || 'Untitled Claude chat', url: link.href,
         createdAt: '', updatedAt: '', messageCount: 0, cursor: '', partial: true })
     }
-    return JSON.stringify({ ok: rows.length > 0, rows, message: String(error && error.message || error) })
+    return JSON.stringify({ ok: rows.length > 0, partial: true, rows, message: String(error && error.message || error) })
   }
 }`
 

@@ -203,13 +203,11 @@ export function registerProvider(config) {
       const stableIdentity = assertIdentityResult(identity, config.domain, `${config.site} sync-index`)
       const accountScope = createHash('sha256').update(`${config.provider.toLocaleLowerCase()}\0${stableIdentity}`).digest('hex')
       const effectiveSince = String(kwargs.accountScope || '') === accountScope ? since : ''
-      const rows = assertResult(
-        await evaluate(page, config.historyScript, { since: effectiveSince }, `${config.site} sync-index history`),
-        config.domain,
-        `${config.site} sync-index`,
-      )
+      const listing = await evaluate(page, config.historyScript, { since: effectiveSince }, `${config.site} sync-index history`)
+      const rows = assertResult(listing, config.domain, `${config.site} sync-index`)
       return [
-        { kind: 'identity', identity: stableIdentity, sinceApplied: effectiveSince },
+        // The rows can all be good while the listing still lacks some, so say it here too.
+        { kind: 'identity', identity: stableIdentity, sinceApplied: effectiveSince, partial: listing.partial === true },
         ...rows.map(row => ({ kind: 'conversation', identity: '', sinceApplied: '', ...row })),
       ]
     }),
@@ -234,12 +232,10 @@ export function registerProvider(config) {
       const since = String(kwargs.since || '').trim()
       if (since && Number.isNaN(Date.parse(since))) throw new ArgumentError('since must be an ISO 8601 instant')
       await navigate(page, config.home, { waitUntil: 'none' })
-      const rows = assertResult(
-        await evaluateWhenProviderReady(page, config.historyScript, { since }, `${config.site} history-all`),
-        config.domain,
-        `${config.site} history-all`,
-      )
-      return rows
+      const listing = await evaluateWhenProviderReady(page, config.historyScript, { since }, `${config.site} history-all`)
+      const rows = assertResult(listing, config.domain, `${config.site} history-all`)
+      // This output has no listing-level row, so every row carries the mark.
+      return listing.partial === true ? rows.map(row => ({ ...row, partial: true })) : rows
     }),
   })
 

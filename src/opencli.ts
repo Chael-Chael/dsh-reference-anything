@@ -12,7 +12,7 @@ import type { ProviderConversationRow, ProviderTurnRow } from './store/store.ts'
 
 const execFile = promisify(nodeExecFile)
 export const MIN_OPENCLI_VERSION = '2.0.3'
-export const MIN_ADAPTER_VERSION = '0.2.5'
+export const MIN_ADAPTER_VERSION = '0.2.7'
 /** Bounds CLI stdout; attachment bytes go straight to a file and never cross it. */
 export const DEFAULT_OPENCLI_MAX_STDOUT_BYTES = 40 * 1024 * 1024
 export const OPENCLI_NPM_PACKAGE = '@jackwener/opencli'
@@ -137,7 +137,15 @@ export function parseDaemonStatus(output: string): DaemonStatus {
 }
 
 export interface BrowserProfile { id: string; alias?: string; connected: boolean; isDefault: boolean }
-export interface ProviderIndex { listingComplete?: boolean; accountScope: string; sinceApplied: string; rows: ProviderConversationRow[] }
+export interface ProviderIndex {
+  /** False when the provider only ever lists recent chats: a normal result, but not proof of absence. */
+  listingComplete?: boolean
+  /** True when the adapter wanted the whole listing and did not get it. */
+  partial?: boolean
+  accountScope: string
+  sinceApplied: string
+  rows: ProviderConversationRow[]
+}
 
 export class OpenCliRunner {
   tokenRequest?: (provider: ChatProvider, operation: string, args: string[], signal?: AbortSignal) => Promise<Record<string, unknown>[] | undefined>
@@ -203,6 +211,7 @@ export class OpenCliRunner {
     return {
       accountScope: createHash('sha256').update(`${provider}\0${stableIdentity}`).digest('hex'),
       sinceApplied: stringField(identity, 'sinceApplied'), ...(identity?.listingComplete === false ? { listingComplete: false } : {}),
+      ...(booleanField(identity ?? {}, 'partial') ? { partial: true } : {}),
       rows: conversationRows(provider, rows.filter(row => stringField(row, 'kind') === 'conversation')),
     }
   }

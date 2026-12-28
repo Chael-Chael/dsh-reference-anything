@@ -40,7 +40,7 @@ export const historyScript = String.raw`async function (args) {
     return JSON.stringify({ ok: true, rows })
   } catch (error) {
     if (typeof document === 'undefined') return JSON.stringify({ ok: false })
-    const seen = new Set()
+    const seen = new Set(rows.map(row => row.id))
     for (const link of document.querySelectorAll('a[href*="/chat/"]')) {
       const match = link.href.match(/\/chat\/([0-9a-f-]{8,})/i)
       if (!match || seen.has(match[1])) continue
@@ -48,7 +48,7 @@ export const historyScript = String.raw`async function (args) {
         title: (link.textContent || '').trim() || 'Untitled Kimi chat', url: link.href,
         createdAt: '', updatedAt: '', messageCount: 0, cursor: '', partial: true })
     }
-    return JSON.stringify({ ok: rows.length > 0, rows, message: rows.length ? '' : String(error && error.message || error) })
+    return JSON.stringify({ ok: rows.length > 0, partial: true, rows, message: rows.length ? '' : String(error && error.message || error) })
   }
 }`
 

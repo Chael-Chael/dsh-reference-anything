@@ -83,7 +83,7 @@ export const providerStatsSchema = z.object({
 export const syncStartSchema = z.object({ providers: z.array(providerSchema).min(1), mode: z.enum(['incremental', 'full']) }).readonly()
 export const providerSyncProgressSchema = z.object({
   provider: providerSchema,
-  phase: z.enum(['listing', 'syncing', 'complete', 'failed', 'cancelled']),
+  phase: z.enum(['listing', 'syncing', 'complete', 'partial', 'failed', 'cancelled']),
   completed: z.number().int().nonnegative(), total: z.number().int().nonnegative(), error: z.string().optional(),
 }).readonly()
 export const syncStatusSchema = z.object({

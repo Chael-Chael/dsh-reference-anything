@@ -105,12 +105,13 @@ const historyScript = String.raw`async function (args) {
         const next = typeof result.payload[1] === 'string' ? result.payload[1] : typeof nested[1] === 'string' ? nested[1] : ''
         if (!next) break
         if (stopEarly(pageRows)) break
-        if (seen.has(next)) { complete = false; break }
+        if (seen.has(next) || page === 199) { complete = false; break }
         seen.add(next); cursor = next
       }
     }
     rows.push(...byId.values())
-    return JSON.stringify({ ok: true, rows: rows.map(row => ({ ...row, partial: !complete })) })
+    return JSON.stringify({ ok: complete || rows.length > 0, partial: !complete, rows: rows.map(row => ({ ...row, partial: !complete })),
+      message: complete ? '' : 'incomplete history listing' })
   } catch (error) {
     const links = Array.from(document.querySelectorAll('a[href*="/app/"]'))
     for (const link of links) {
@@ -120,7 +121,7 @@ const historyScript = String.raw`async function (args) {
       rows.push({ provider: 'gemini', accountScope: '', id: match[1], title: (link.textContent || '').trim() || 'Untitled Gemini chat',
         url: link.href, createdAt: '', updatedAt: '', messageCount: 0, cursor: '', partial: true })
     }
-    return JSON.stringify({ ok: rows.length > 0, rows, message: String(error && error.message || error) })
+    return JSON.stringify({ ok: rows.length > 0, partial: true, rows, message: String(error && error.message || error) })
   }
 }`
 
