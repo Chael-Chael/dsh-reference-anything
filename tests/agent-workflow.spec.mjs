@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -96,4 +97,45 @@ describe('release evidence gate', () => {
       expect(digestFiles(directory, ['a', 'b'])).not.toBe(initial)
     } finally { rmSync(directory, { recursive: true, force: true }) }
   })
+})
+
+// Runs the real script; every command that reaches a process, port or profile is replaced by a recorder.
+describe.skipIf(process.platform !== 'win32')('environment refresh order', () => {
+  const stubs = String.raw`param($Script, $Targets, $PortOwner)
+$global:log = @(); $exe = 'D:\Coding\dsh\DeepSeek Harness.exe'
+function Note($text) { $global:log += $text }
+function New-Desktop($id, $path) { [pscustomobject]@{ Id = $id; Path = $path } | Add-Member -PassThru ScriptMethod CloseMainWindow { Note "close $($this.Id)" } }
+function Get-Item { [pscustomobject]@{ LinkType = 'Junction'; Target = @($env:SIM_REPO) } }
+function Test-Path { param($LiteralPath) $LiteralPath -notlike '*instances.json' }
+function Get-Content { $p = "$env:DSH_HOME/profiles/agent-browser-test".Replace('\', '/')
+  @('- id: storage-json', '  config:', "    root: $p/storages", '- id: session-persistence-jsonl', '  config:', "    root: $p/sessions") -join [char]10 }
+function Get-CimInstance { [pscustomobject]@{ Name = 'node.exe'; ProcessId = 11; CommandLine = "node $env:APPDATA\npm\node_modules\@deepseek-ai\dsh\lib\bin.js --profile agent-browser-test" } }
+function Get-NetTCPConnection { [pscustomobject]@{ OwningProcess = $PortOwner } }
+function Get-Process { param($Name) if ($Name -ne 'DeepSeek Harness') { throw 'scans every process' }
+  New-Desktop 21 $exe; New-Desktop 22 $exe; New-Desktop 23 'C:\other\DeepSeek Harness.exe' }
+function Wait-Process { Note 'wait' }
+function Stop-Process { param($Id, [switch]$Force, [Parameter(ValueFromPipeline)]$InputObject) process { Note "stop $(if ($InputObject) { $InputObject.Id } else { $Id })" } }
+function Start-Process { param($FilePath, $ArgumentList, $WorkingDirectory, $WindowStyle, $RedirectStandardOutput, $RedirectStandardError, [switch]$PassThru)
+  Note "start $(if ($ArgumentList) { 'web' } else { 'desktop' })"
+  [pscustomobject]@{ Id = 31; HasExited = $false } | Add-Member -PassThru ScriptMethod Refresh {} }
+function Invoke-WebRequest { [pscustomobject]@{ StatusCode = 200 } }
+try { . $Script -Targets $Targets | Out-Null } catch { Note "error $_" }
+$global:log`
+  function refresh(targets, portOwner = 11) {
+    const directory = mkdtempSync(join(tmpdir(), 'dsh-sync-'))
+    try {
+      mkdirSync(join(directory, 'scripts/agent'), { recursive: true })
+      const script = join(directory, 'scripts/agent/sync-environments.ps1')
+      copyFileSync('scripts/agent/sync-environments.ps1', script)
+      writeFileSync(join(directory, 'stubs.ps1'), stubs)
+      return execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(directory, 'stubs.ps1'), script, targets, String(portOwner)],
+        { encoding: 'utf8', windowsHide: true, env: { ...process.env, SIM_REPO: directory, DSH_HOME: join(directory, 'home') } }).trim().split(/\r?\n/)
+    } finally { rmSync(directory, { recursive: true, force: true }) }
+  }
+  it('starts Web before waiting for Desktop, and stops only this Desktop executable', () => {
+    expect(refresh('all')).toEqual(['stop 11', 'start web', 'close 21', 'close 22', 'wait', 'stop 21', 'stop 22', 'start desktop'])
+  }, 30_000)
+  it('stops nothing when another process owns the port', () => {
+    expect(refresh('all', 99)).toEqual(['error Port 3081 belongs to another process; will not stop it'])
+  }, 30_000)
 })
