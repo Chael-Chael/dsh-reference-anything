@@ -18,7 +18,9 @@ function compiled(changes = {}) {
     } }),
     'locale/en.json': '{}',
     'lib/sdk.js': "export { group } from './client/group.js'\nimport 'zod'\n",
-    'lib/sdk.d.ts': "export { group } from './client/group.ts'\n",
+    'lib/sdk.d.ts': "export type {} from './index.ts'\nexport { group } from './client/group.ts'\nexport type { Registry } from './client/source-registry.ts'\n",
+    'lib/index.d.ts': 'export {}\n',
+    'lib/client/source-registry.d.ts': 'export interface Registry {}\n',
     'lib/search.js': 'export const search = 1\n',
     'lib/client/group.js': "import { search } from '../search.js'\nexport const group = search\n",
     'lib/client/group.d.ts': "import type { Icon } from './icons.tsx'\nexport declare const group: Icon\n",
@@ -42,7 +44,7 @@ const check = root => () => checkExports(root, { notBuiltYet: ['lib/client.js'] 
 it('keeps only the browser modules that shipped files import, with their declarations', () => {
   const root = compiled()
   pruneClientModules(root)
-  const kept = ['group.js', 'group.d.ts', 'icons.d.ts', 'vendor/index.d.ts', 'index.d.ts']
+  const kept = ['group.js', 'group.d.ts', 'icons.d.ts', 'source-registry.d.ts', 'vendor/index.d.ts', 'index.d.ts']
   const dropped = ['icons.js', 'index.js', 'panel.js', 'panel.d.ts']
   expect(kept.filter(name => !existsSync(join(root, 'lib/client', name)))).toEqual([])
   expect(dropped.filter(name => existsSync(join(root, 'lib/client', name)))).toEqual([])
@@ -68,4 +70,10 @@ it('follows imports below the entry and into declarations', () => {
 it('reports an export that was never built', () => {
   const root = compiled()
   expect(() => checkExports(root)).toThrow(/exports lib.client\.js, which does not exist/u)
+})
+
+it('reports an sdk whose declarations no longer bring ctx.references', () => {
+  const root = compiled({ 'lib/sdk.d.ts': "export { group } from './client/group.ts'\nexport type { Registry } from './client/source-registry.ts'\n" })
+  pruneClientModules(root)
+  expect(check(root)).toThrow(/sdk\.d\.ts does not bring the types of lib\/index\.d\.ts/u)
 })

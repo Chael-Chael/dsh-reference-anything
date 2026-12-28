@@ -2,6 +2,12 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync 
 import { dirname, join, relative, resolve } from 'node:path'
 import ts from 'typescript'
 
+/**
+ * Modules whose Context members an entry gives to plugin authors. tsc can drop
+ * the import that brings them, and then nothing is missing but the types.
+ */
+const promisedTypes = { 'lib/sdk.d.ts': ['lib/index.d.ts', 'lib/client/source-registry.d.ts'] }
+
 /** The file a relative import opens: as written in JavaScript, its declaration in a .d.ts. */
 function importTarget(file, specifier) {
   const target = resolve(dirname(file), specifier)
@@ -31,7 +37,7 @@ export function exportedFiles(root) {
   return [...new Set(targets(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).exports))].map(path => resolve(root, path))
 }
 
-/** Throws unless every export of the package at `root` exists and all its relative imports resolve. */
+/** Throws unless every export of the package at `root` exists, all its relative imports resolve and it brings its promised types. */
 export function checkExports(root, { notBuiltYet = [] } = {}) {
   const later = new Set(notBuiltYet.map(path => resolve(root, path)))
   const entries = exportedFiles(root).filter(path => !later.has(path))
@@ -39,6 +45,11 @@ export function checkExports(root, { notBuiltYet = [] } = {}) {
   const problems = [
     ...entries.filter(path => !existsSync(path)).map(path => `package.json exports ${relative(root, path)}, which does not exist`),
     ...missing.map(({ file, fileName }) => `${relative(root, file)} imports ${fileName}, which does not exist`),
+    ...entries.filter(existsSync).flatMap(entry => {
+      const promised = promisedTypes[relative(root, entry).replaceAll('\\', '/')] ?? []
+      const reached = promised.length > 0 ? followImports([entry]).files : new Set()
+      return promised.filter(path => !reached.has(resolve(root, path))).map(path => `${relative(root, entry)} does not bring the types of ${path}`)
+    }),
   ]
   if (problems.length > 0) throw new Error(`broken package exports:\n  ${[...new Set(problems)].join('\n  ')}`)
 }
