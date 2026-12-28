@@ -31,7 +31,7 @@ export function AgentRows({ state, onEnabled, onPickDirectory, install, installi
         </SettingRow>
       </div>
     })}
-    {chatImport && chatImport.state !== 'ready' && <SettingRow label={t(chatImport.canUpgrade ? 'chatImport.apiAttention' : `chatImport.${chatImport.state}`, { version: chatImport.version || '—' })} note={importError && <small className="dsh_ref_line_error" role="alert">{importError}</small>}>
+    {chatImport && chatImport.state !== 'ready' && <SettingRow label={t(chatImport.canUpgrade ? 'page.chatImportRequired' : `chatImport.${chatImport.state}`, { version: chatImport.version || '—' })} note={importError && <small className="dsh_ref_line_error" role="alert">{importError}</small>}>
       {chatImport.canUpgrade && install && <Button type="button" disabled={installing} onClick={install}>{t(installing ? 'chatImport.upgrading' : chatImport.version ? 'chatImport.upgrade' : 'chatImport.install')}</Button>}
       {!chatImport.canUpgrade && chatImport.state !== 'installing' && recheck && <Button type="button" onClick={recheck}>{t('chatImport.recheck')}</Button>}
     </SettingRow>}
