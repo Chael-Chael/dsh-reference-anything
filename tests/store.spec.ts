@@ -149,6 +149,10 @@ describe('conversation mirror', () => {
     const missing = await db.putConversation(history, 'scope')
     await db.putConversation({ ...history, id: 'kept' }, 'scope')
     await db.markRemoteMissing('chatgpt', 'scope', new Set(['kept']))
+    await db.syncStates.put('chatgpt:scope', {
+      provider: 'chatgpt', profile: '', accountScope: 'scope', cursor: '', status: 'idle', lastSyncAt: '', lastCompleteScanAt: '',
+      error: '', completed: 2, total: 2, consecutiveFailures: 0, nextEligibleAt: '', marksVerifiedAt: '2026-08-18T00:00:00.000Z',
+    })
 
     expect(db.storageStats().remoteMissing).toBe(1)
     expect(await db.removeRemoteMissing()).toBe(1)
