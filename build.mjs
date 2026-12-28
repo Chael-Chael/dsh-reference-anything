@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { buildStamp } from './scripts/build-stamp.mjs'
 import { loadReleaseFeatures } from './scripts/release-features.mjs'
+import { extraZodLocales, zodEnglishOnly } from './scripts/zod-english.mjs'
 
 const outputDirectory = resolve('lib')
 const releaseFeatures = loadReleaseFeatures(resolve('docs/release'))
@@ -13,7 +14,7 @@ const releaseFeatures = loadReleaseFeatures(resolve('docs/release'))
 // complete build; `--force` always rebuilds.
 const inputPaths = [
   'src', 'vendor', 'images/agents', 'images/logo.png', 'images/logo-mono.png',
-  'build.mjs', 'scripts/build-stamp.mjs', 'package.json', 'tsconfig.json', 'tsconfig.build.json',
+  'build.mjs', 'scripts/build-stamp.mjs', 'scripts/zod-english.mjs', 'package.json', 'tsconfig.json', 'tsconfig.build.json',
 ].map(path => resolve(path))
 const stamp = buildStamp(resolve('.'), inputPaths, JSON.stringify(releaseFeatures))
 if (stamp.upToDate({ force: process.argv.includes('--force') })) {
@@ -61,7 +62,7 @@ const { metafile } = await build({
   loader: { '.svg': 'text' },
   external: clientExternals.filter(name => name !== 'react-dom'),
   // Bundle the small react-dom/client entry shim; the host seeds only react-dom.
-  plugins: [{ name: 'host-react-dom', setup(build) {
+  plugins: [zodEnglishOnly, { name: 'host-react-dom', setup(build) {
     build.onResolve({ filter: /^react-dom$/ }, () => ({ path: 'react-dom', external: true }))
   } }],
   banner: {
@@ -82,6 +83,9 @@ if (unexpectedRequires.length > 0) {
   throw new Error(`client bundle leaked unregistered runtime modules: ${unexpectedRequires.join(', ')}`)
 }
 writeFileSync(bundledClient, clientSource)
+
+const extraLocales = extraZodLocales(metafile)
+if (extraLocales.length > 0) throw new Error(`client bundle carries unused zod languages: ${extraLocales.join(', ')}`)
 
 // A bundled file outside the digested inputs would make a later skip wrong.
 const untracked = Object.keys(metafile.inputs).filter(path => !path.startsWith('<') && !path.includes('node_modules/')
