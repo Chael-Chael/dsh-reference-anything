@@ -4,7 +4,7 @@
 - 范围：vendor 只读扫描快照、LocalAgentService/Remote、读取器调用、启动兼容入口、同步脚本/包文件、测试与中英文说明。不提交或发布。
 - 保留既有脏工作区；不更改上游 Chat Import 仓库及用户源会话。
 - 实现：复用上游 29 个来源扫描描述符及 SQLite 摘要读取器；独立子进程、30 秒缓存；目录/损坏异常保留 warning；现有正文可用性过滤仍生效。模型和菜单共用本地扫描服务。
-- 兼容：已有相对路径引用与独立 local-agent 部署保留原读取/发现路径；UI 服务存在时使用 vendored 扫描。旧 runtime 导出保留为空入口，不再自动安装。
+- 兼容：独立 local-agent 部署也使用 vendored 扫描；旧的相对路径引用（`codex:2026/…/rollout-x.jsonl`、`opencode:opencode.db#会话`）由服务解析成文件后走同一读取器，来源开关与允许目录照常检查。原来保留的第二套解析器与 `discovery: 'builtin'` 已于 2026-12-28 移除。旧 runtime 导出保留为空入口，不再自动安装。
 - API：按 format/sourcePath/sessionId 精确补充状态，异常/缺失时不显示状态；导入和摘要保持既有确认/归属校验。引用固定读取内置解析器。
 - 更新：npm run vendor:sync -- <built-upstream-package>；生成两份快照和共享源哈希，校验补丁锚点、MIT 许可证与写入代码泄漏；正常构建不读取上游安装目录。
 - 自动验证：verify-1792301081297 中 typecheck、1054 tests passed / 8 skipped、build 已通过。

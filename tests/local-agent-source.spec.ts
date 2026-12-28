@@ -1,18 +1,26 @@
 import { localLocatorId } from '../src/local-locator.ts'
-import { appendFile, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { Domain, DomainSpec, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ReferenceRuntime from '../src/index.ts'
+import { readLocalConversation } from '../src/local-conversation-reader.ts'
 import * as localAgent from '../src/sources/local-agent/index.ts'
-import { LOCAL_AGENT_SOURCE_ID, referenceId } from '../src/sources/local-agent/index.ts'
+import { LOCAL_AGENT_SOURCE_ID } from '../src/sources/local-agent/index.ts'
 import type { Config } from '../src/sources/local-agent/index.ts'
-import type { ReferenceSnapshot } from '../src/types.ts'
+import type { ReferenceSnapshot, ReferenceSummary } from '../src/types.ts'
 import { encodeReferenceUri } from '../src/uri.ts'
+
+// The real reader, wrapped so one test can act while a read is running.
+vi.mock('../src/local-conversation-reader.ts', async original => {
+  const real = await original<typeof import('../src/local-conversation-reader.ts')>()
+  return { ...real, readLocalConversation: vi.fn(real.readLocalConversation) }
+})
 
 /** Wide enough for every fixture here; clamping has its own test. */
 const WINDOW = { limit: 100 }
@@ -37,8 +45,7 @@ class Table<V> implements KvTable<string, V> {
  * A storage facility backed by maps.
  *
  * The real one needs a storage hub and a backend, neither of which is a
- * dependency of this package. What these tests need from it is only that a
- * bookmark written during `list()` is visible to the next call.
+ * dependency of this package.
  */
 function memoryStorage(): { open(spec: DomainSpec): Promise<Domain<DomainSpec>> } {
   const open = new Set<string>()
@@ -64,13 +71,16 @@ let root: string
 let outside: string
 let claudeRoot: string
 let codexRoot: string
+let databaseRoot: string
 
 /** A Claude Code session: `pairs` exchanges, then the title record it re-emits. */
-function claudeTranscript(pairs: number, options: { cwd: string; title?: string }): string {
+function claudeTranscript(pairs: number, options: { cwd: string; title?: string; session?: string }): string {
   const lines: string[] = []
   for (let index = 0; index < pairs; index += 1) {
     lines.push(JSON.stringify({
       type: 'user',
+      uuid: `u${index}`,
+      sessionId: options.session ?? 'session',
       cwd: options.cwd,
       timestamp: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
       message: { role: 'user', content: `prompt ${index}` },
@@ -94,7 +104,7 @@ function codexTranscript(pairs: number, options: { cwd: string; prompt: string }
   const lines = [JSON.stringify({
     timestamp: '2026-01-01T00:00:00.000Z',
     type: 'session_meta',
-    payload: { cwd: options.cwd, timestamp: '2026-01-01T00:00:00.000Z' },
+    payload: { id: 'codex-session', cwd: options.cwd, timestamp: '2026-01-01T00:00:00.000Z' },
   })]
   for (let index = 0; index < pairs; index += 1) {
     lines.push(JSON.stringify({
@@ -109,13 +119,32 @@ function codexTranscript(pairs: number, options: { cwd: string; prompt: string }
   return `${lines.join('\n')}\n`
 }
 
+/** One opencode database holding two conversations. */
+function writeDatabase(): void {
+  const db = new DatabaseSync(join(databaseRoot, 'opencode.db'))
+  // One transaction: a commit per row is slow on Windows runners.
+  db.exec(`begin;
+    create table session(id text, title text, directory text, time_created int, time_updated int, parent_id text);
+    create table message(id text, session_id text, time_created int, data text);
+    create table part(id text, message_id text, session_id text, time_created int, data text)`)
+  for (const key of ['a', 'b']) {
+    db.prepare('insert into session values (?,?,?,?,?,null)').run(`ses_${key}`, `Session ${key}`, '/w/app', 1, 2)
+    db.prepare('insert into message values (?,?,?,?)').run(`m_${key}`, `ses_${key}`, 1, '{"role":"user"}')
+    db.prepare('insert into part values (?,?,?,?,?)').run(`p_${key}`, `m_${key}`, `ses_${key}`, 1, JSON.stringify({ type: 'text', text: `question in ${key}` }))
+  }
+  db.exec('commit')
+  db.close()
+}
+
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'dsh-agent-root-'))
   outside = await mkdtemp(join(tmpdir(), 'dsh-agent-outside-'))
   claudeRoot = join(root, 'claude')
   codexRoot = join(root, 'codex')
+  databaseRoot = join(root, 'database')
   await mkdir(join(claudeRoot, 'project-a'), { recursive: true })
   await mkdir(codexRoot, { recursive: true })
+  await mkdir(databaseRoot, { recursive: true })
   await writeFile(
     join(claudeRoot, 'project-a', 'session.jsonl'),
     claudeTranscript(3, { cwd: '/w/app', title: 'Cache design' }),
@@ -138,22 +167,27 @@ afterEach(async () => {
  *
  * `agents: []` is deliberate: the defaults point at the developer's own
  * `~/.claude` and `~/.codex`, and a suite that reads those is neither fast nor
- * the same twice.
+ * the same twice. For the same reason the real scanner here only answers for
+ * an explicit path, never for its built-in locations.
  */
-async function mount(over: Config = {}, enabledAgents?: readonly string[]): Promise<{ ctx: Context; dispose: () => Promise<void> }> {
+async function mount(over: Config & Record<string, unknown> = {}, enabledAgents?: readonly string[]): Promise<{ ctx: Context; dispose: () => Promise<void> }> {
   const ctx = new Context()
   ctx.provide('storageDomain', memoryStorage())
   await ctx.plugin(ReferenceRuntime, {})
   const fiber = await ctx.plugin(localAgent, {
     agents: [],
-    extraRoots: [{ kind: 'claude-code', path: claudeRoot }, { kind: 'codex', path: codexRoot }],
-    directoryTtlMs: 0,
-    discovery: 'builtin',
+    extraRoots: [{ kind: 'claude-code', path: claudeRoot }, { kind: 'codex', path: codexRoot }, { kind: 'opencode', path: databaseRoot }],
     ...over,
   })
-  if (enabledAgents !== undefined) await ctx.referenceLocalAgents.preferences.update({ ...ctx.referenceLocalAgents.preferences.get(), enabledAgents })
+  const { scanner } = ctx.referenceLocalAgents
+  const scan = scanner.scanDiscover.bind(scanner)
+  vi.spyOn(scanner, 'scanDiscover').mockImplementation(async (input, signal) => input.path ? scan(input, signal) : { sessions: [], warnings: [] })
+  if (enabledAgents !== undefined) await ctx.referenceLocalAgents.preferences.update({ ...ctx.referenceLocalAgents.preferences.get(), enabledAgents } as never)
   return { ctx, dispose: () => fiber.dispose() }
 }
+
+/** `<agent>/<file name>` of each listed conversation, in listing order. */
+const files = (rows: readonly ReferenceSummary[]) => rows.map(row => `${row.provider}/${row.origin!.split(/[\\/]/).pop()!}`)
 
 const CLAUDE_REF = { source: LOCAL_AGENT_SOURCE_ID, id: 'claude-code:project-a/session.jsonl' }
 
@@ -161,14 +195,9 @@ function texts(snapshot: ReferenceSnapshot): string[] {
   return snapshot.body.items.map(item => item.text)
 }
 
-/** The single turn the fixture's two assistant records fold into. */
-function reply(index: number): string {
-  return `reply ${index}\n\n[tool: Bash] {"command":"ls"}`
-}
-
 describe('discovery', () => {
   it('keeps healthy discovered sessions when another provider warns or throws', async () => {
-    const { ctx, dispose } = await mount({ discovery: 'scanner' }, ['codex', 'trae', 'kimi'])
+    const { ctx, dispose } = await mount({}, ['codex', 'trae', 'kimi'])
     const service = ctx.get('referenceLocalAgents')!
     vi.spyOn(service.scanner, 'scanDiscover').mockImplementation(async input => {
       if (input.format === 'kimi') throw new Error('scanner failed')
@@ -193,318 +222,192 @@ describe('discovery', () => {
       expect(await service.referenceForDiscovered('unsupported', '/selected/file', 's')).toBeUndefined()
     } finally { await dispose() }
   })
-  it('counts recognized conversations by Agent', async () => {
-    const { ctx, dispose } = await mount()
-    await expect(ctx.get('referenceLocalAgents')!.stats()).resolves.toEqual(expect.arrayContaining([
-      { kind: 'claude-code', conversations: 1 },
-      { kind: 'codex', conversations: 1 },
-    ]))
-    await dispose()
-  })
-  it('filters disabled kinds at the ReferenceSource boundary before applying limit', async () => {
+  it('filters disabled Agents at the ReferenceSource boundary before applying limit', async () => {
     const { ctx, dispose } = await mount({}, ['codex'])
-    const found = await ctx.references.list('', 1)
-    expect(found.map(entry => entry.ref.id)).toEqual(['codex:rollout-1.jsonl'])
+    expect(files(await ctx.references.list('', 1))).toEqual(['Codex/rollout-1.jsonl'])
     // A previous task grant cannot override the current source switch.
     ctx.references.grant('task-existing', CLAUDE_REF)
     await expect(ctx.references.read(CLAUDE_REF, WINDOW)).rejects.toMatchObject({ code: 'SOURCE_DISABLED' })
     await dispose()
   })
-  it('lists transcripts from every configured root', async () => {
+
+  it('lists the configured roots, names their Agent and reads what it lists', async () => {
     const { ctx, dispose } = await mount()
     const found = await ctx.references.list('', 10)
-    expect(found.map(entry => entry.ref.id).sort()).toEqual([
-      'claude-code:project-a/session.jsonl',
-      'codex:rollout-1.jsonl',
-    ])
+    expect(files(found).sort()).toEqual(['Claude Code/session.jsonl', 'Codex/rollout-1.jsonl'])
+    expect(found.find(row => row.provider === 'Claude Code')?.label).toBe('Cache design')
+    for (const row of found) expect((await ctx.references.read(row.ref, WINDOW)).body.items.length).toBeGreaterThan(0)
+    expect(await ctx.references.list('', 1)).toHaveLength(1)
     await dispose()
   })
 
-  it('names a Claude session by the title it wrote and a rollout by its prompt', async () => {
-    const { ctx, dispose } = await mount()
-    const byId = new Map((await ctx.references.list('', 10)).map(entry => [entry.ref.id, entry]))
-    expect(byId.get('claude-code:project-a/session.jsonl')?.label).toBe('Cache design')
-    expect(byId.get('codex:rollout-1.jsonl')?.label).toBe('wire up the parser')
-    await dispose()
-  })
-
-  it('does not offer an aborted session, whose every record is CLI plumbing', async () => {
-    // A window opened and immediately `/clear`ed: a caveat the CLI attributes
-    // to the user, and the command record itself. Measured at 12 of 249 real
-    // transcripts, and picking one could only ever fail.
-    await writeFile(join(claudeRoot, 'project-a', 'cleared.jsonl'), `${[
-      JSON.stringify({ type: 'mode', mode: 'normal' }),
-      JSON.stringify({
-        type: 'user',
-        isMeta: true,
-        cwd: '/w/app',
-        message: { role: 'user', content: '<local-command-caveat>Caveat: The messages below were generated by the user while running local commands.</local-command-caveat>' },
-      }),
-      JSON.stringify({
-        type: 'user',
-        cwd: '/w/app',
-        message: { role: 'user', content: '<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>' },
-      }),
-    ].join('\n')}\n`)
-    const { ctx, dispose } = await mount()
-    const ids = (await ctx.references.list('', 10)).map(entry => entry.ref.id)
-    expect(ids).not.toContain('claude-code:project-a/cleared.jsonl')
-    expect(ids).toContain('claude-code:project-a/session.jsonl')
-    await dispose()
-  })
-
-  it('still offers a transcript too large for the probe to read out', async () => {
-    // The filter keys on a *complete* read folding to nothing. A file whose
-    // head window falls short is unknown, not empty, and hiding it would drop
-    // exactly the long sessions worth referencing.
-    const padding = 'x'.repeat(48 * 1024)
-    await writeFile(join(claudeRoot, 'project-a', 'huge.jsonl'), `${[
-      JSON.stringify({ type: 'file-history-snapshot', note: padding }),
-      JSON.stringify({ type: 'user', cwd: '/w/app', message: { role: 'user', content: 'a real question' } }),
-    ].join('\n')}\n`)
-    const { ctx, dispose } = await mount({ maxProbeBytes: 32 * 1024 })
-    const ids = (await ctx.references.list('', 10)).map(entry => entry.ref.id)
-    expect(ids).toContain('claude-code:project-a/huge.jsonl')
-    await dispose()
-  })
-
-  it('reports which agent wrote each transcript', async () => {
-    const { ctx, dispose } = await mount()
-    const providers = (await ctx.references.list('', 10)).map(entry => entry.provider).sort()
-    expect(providers).toEqual(['Claude Code', 'Codex'])
-    await dispose()
-  })
-
-  it('matches the query against the title and the opening prompt', async () => {
-    const { ctx, dispose } = await mount()
-    expect((await ctx.references.list('CACHE', 10)).map(entry => entry.ref.id)).toEqual([CLAUDE_REF.id])
-    expect((await ctx.references.list('parser', 10)).map(entry => entry.ref.id)).toEqual(['codex:rollout-1.jsonl'])
-    expect(await ctx.references.list('nothing like this', 10)).toEqual([])
-    await dispose()
-  })
-
-  it('does not match against the conversation body', async () => {
-    // `reply 0` is in both transcripts and in neither title: ranking on it
-    // would mean reading every candidate on a keystroke, and would put an
-    // excerpt of an unnamed conversation in front of the model.
-    const { ctx, dispose } = await mount()
-    expect(await ctx.references.list('reply 0', 10)).toEqual([])
-    await dispose()
-  })
-
-  it('honors the limit and prefers the newest when nothing is typed', async () => {
-    const { ctx, dispose } = await mount()
-    const found = await ctx.references.list('', 1)
-    expect(found).toHaveLength(1)
-    await dispose()
-  })
-
-  it('lists only this workspace under the default scope', async () => {
-    await writeFile(
-      join(claudeRoot, 'project-a', 'here.jsonl'),
-      claudeTranscript(1, { cwd: process.cwd(), title: 'Local work' }),
-      'utf8',
-    )
+  it('lists only this workspace under the workspace scope', async () => {
+    await writeFile(join(claudeRoot, 'project-a', 'here.jsonl'), claudeTranscript(1, { cwd: process.cwd(), title: 'Local work', session: 'here' }), 'utf8')
     const { ctx, dispose } = await mount({ scope: 'workspace' })
     expect((await ctx.references.list('', 10)).map(entry => entry.label)).toEqual(['Local work'])
+    expect(files(await ctx.referenceLocalAgents.listForWorkspace('', 10, '/w/app')).sort()).toEqual(['Claude Code/session.jsonl', 'Codex/rollout-1.jsonl'])
     await dispose()
   })
 
-  it('is unavailable when no configured root exists', async () => {
-    const { ctx, dispose } = await mount({ extraRoots: [{ kind: 'codex', path: join(root, 'missing') }] })
-    expect(await ctx.references.list('', 10)).toEqual([])
-    await dispose()
-  })
-
-  it('ignores files whose name no adapter claims', async () => {
-    await writeFile(join(codexRoot, 'notes.txt'), 'not a transcript', 'utf8')
-    const { ctx, dispose } = await mount()
-    expect(await ctx.references.list('', 10)).toHaveLength(2)
-    await dispose()
+  it('leaves out the locations of database-backed Agents when sqlite is off', async () => {
+    const off = await mount({ agents: ['codex', 'zcode'], sqlite: false })
+    expect(new Set(off.ctx.referenceLocalAgents.discoveryPolicy().roots.map(row => row.kind))).toEqual(new Set(['codex', 'claude-code']))
+    await off.dispose()
+    const on = await mount({ agents: ['codex', 'zcode'] })
+    expect(new Set(on.ctx.referenceLocalAgents.discoveryPolicy().roots.map(row => row.kind))).toEqual(new Set(['codex', 'zcode', 'claude-code', 'opencode']))
+    await on.dispose()
   })
 })
 
-describe('reading', () => {
-  it('layers tool detail per read', async () => {
-    const { ctx, dispose } = await mount()
-    const summary = texts(await ctx.references.read(CLAUDE_REF, { ...WINDOW, detail: 'summary' })).join('\n')
-    const full = texts(await ctx.references.read(CLAUDE_REF, { ...WINDOW, detail: 'full' })).join('\n')
-    expect(summary).toContain('[tool: Bash]')
-    expect(summary).not.toContain('{"command":"ls"}')
-    expect(full).toContain('[tool: Bash] {"command":"ls"}')
+describe('a config written for the removed parser', () => {
+  /** Every key the last release shipped in cordis.patch.yml, plus the option itself. */
+  const OLD_CONFIG = {
+    discovery: 'builtin', maxTranscripts: 200, maxScanBytes: 33554432, headLines: 40, tailLines: 20, maxProbeBytes: 2097152, maxLineBytes: 1048576,
+    directoryTtlMs: 5000, includeThinking: false, toolCalls: 'full', includeSidechains: false, stripEnvironmentPreamble: true, maxSessionRecords: 2000,
+  }
+  async function warnings(over: Record<string, unknown>): Promise<string[]> {
+    const ctx = new Context()
+    const seen: string[] = []
+    // The level DSH's own log output uses.
+    ctx.logger.exporter({ levels: { default: 2 }, export: message => { seen.push(JSON.stringify(message)) } })
+    ctx.provide('storageDomain', memoryStorage())
+    await ctx.plugin(ReferenceRuntime, {})
+    const fiber = await ctx.plugin(localAgent, { agents: [], extraRoots: [{ kind: 'codex', path: codexRoot }], ...over } as Config)
+    await fiber.dispose()
+    return seen.filter(message => message.includes('discovery'))
+  }
+
+  it('loads, uses the scanner and says so once', async () => {
+    expect(await warnings(OLD_CONFIG)).toEqual([expect.stringContaining("discovery: 'builtin' was removed; using the bundled scanner")])
+    const { ctx, dispose } = await mount(OLD_CONFIG)
+    expect(files(await ctx.references.list('', 10)).sort()).toEqual(['Claude Code/session.jsonl', 'Codex/rollout-1.jsonl'])
+    expect(ctx.referenceLocalAgents.scanner.scanDiscover).toHaveBeenCalled()
     await dispose()
   })
 
-  it('merges an assistant run into one turn and counts turns exactly', async () => {
-    const { ctx, dispose } = await mount()
-    const snapshot = await ctx.references.read(CLAUDE_REF, WINDOW)
-    expect(texts(snapshot)).toEqual([
-      'prompt 0', reply(0),
-      'prompt 1', reply(1),
-      'prompt 2', reply(2),
-    ])
-    expect(snapshot.body).toMatchObject({ startIndex: 0, totalTurns: 6, hasOlder: false })
-    expect(snapshot.body.nextCursor).toBeUndefined()
-    expect(snapshot.partial).toBe(false)
-    await dispose()
-  })
-
-  it('returns the newest turns and says older ones exist', async () => {
-    const { ctx, dispose } = await mount()
-    const snapshot = await ctx.references.read(CLAUDE_REF, { limit: 2 })
-    expect(texts(snapshot)).toEqual(['prompt 2', reply(2)])
-    expect(snapshot.body).toMatchObject({ startIndex: 4, totalTurns: 6, hasOlder: true })
-    expect(snapshot.body.nextCursor).toEqual(expect.any(String))
-    await dispose()
-  })
-
-  it('pages backwards through a cursor without skipping or repeating a turn', async () => {
-    await writeFile(join(claudeRoot, 'project-a', 'long.jsonl'), claudeTranscript(12, { cwd: '/w/app' }), 'utf8')
-    const ref = { source: LOCAL_AGENT_SOURCE_ID, id: 'claude-code:project-a/long.jsonl' }
-    const { ctx, dispose } = await mount({ maxReadTurns: 24 })
-    const collected: string[] = []
-    let cursor: string | undefined
-    for (let guard = 0; guard < 20; guard += 1) {
-      const page: ReferenceSnapshot = await ctx.references.read(ref, { limit: 5, ...cursor === undefined ? {} : { cursor } })
-      collected.unshift(...texts(page))
-      cursor = page.body.nextCursor
-      if (!page.body.hasOlder) break
-    }
-    const whole = await ctx.references.read(ref, { limit: 24 })
-    expect(collected).toEqual(texts(whole))
-    expect(new Set(collected).size).toBe(collected.length)
-    await dispose()
-  })
-
-  it('honors an explicit before bound', async () => {
-    const { ctx, dispose } = await mount()
-    const snapshot = await ctx.references.read(CLAUDE_REF, { limit: 2, before: 2 })
-    expect(texts(snapshot)).toEqual(['prompt 0', reply(0)])
-    expect(snapshot.body).toMatchObject({ startIndex: 0, hasOlder: false })
-    await dispose()
-  })
-
-  it('clamps the window to what the deployment allows', async () => {
-    await writeFile(join(claudeRoot, 'project-a', 'long.jsonl'), claudeTranscript(12, { cwd: '/w/app' }), 'utf8')
-    const ref = { source: LOCAL_AGENT_SOURCE_ID, id: 'claude-code:project-a/long.jsonl' }
-    const { ctx, dispose } = await mount({ maxReadTurns: 4 })
-    const snapshot = await ctx.references.read(ref, { limit: 100 })
-    // Fewer items than asked for is already legal; what matters is that
-    // `hasOlder` is derived from the limit actually used, not the requested one.
-    expect(snapshot.body.items).toHaveLength(4)
-    expect(snapshot.body).toMatchObject({ startIndex: 20, totalTurns: 24, hasOlder: true })
-    await dispose()
-  })
-
-  it('projects a Codex rollout without its harness records', async () => {
-    const { ctx, dispose } = await mount()
-    const snapshot = await ctx.references.read({ source: LOCAL_AGENT_SOURCE_ID, id: 'codex:rollout-1.jsonl' }, WINDOW)
-    expect(texts(snapshot)).toEqual(['wire up the parser', 'codex reply 0', 'follow up 1', 'codex reply 1'])
-    await dispose()
-  })
-
-  it('names a transcript it has already seen, and falls back to its filename otherwise', async () => {
-    const { ctx, dispose } = await mount()
-    expect((await ctx.references.read(CLAUDE_REF, WINDOW)).label).toBe('session.jsonl')
-    await ctx.references.list('', 10)
-    expect((await ctx.references.read(CLAUDE_REF, WINDOW)).label).toBe('Cache design')
-    await dispose()
+  it('says nothing for a config that used the default', async () => {
+    expect(await warnings({ ...OLD_CONFIG, discovery: 'scanner' })).toEqual([])
+    expect(await warnings({})).toEqual([])
   })
 })
 
-describe('cursor lifetime', () => {
-  it('survives an append, because appending moves no turn a cursor names', async () => {
+describe('references saved with the removed parser', () => {
+  const read = (ctx: Context, id: string, window = {}) => ctx.references.read({ source: LOCAL_AGENT_SOURCE_ID, id }, { ...WINDOW, ...window })
+
+  it('still read the same conversation', async () => {
+    writeDatabase()
+    await mkdir(join(codexRoot, '2026', '01'), { recursive: true })
+    await writeFile(join(codexRoot, '2026', '01', 'rollout-2.jsonl'), codexTranscript(1, { cwd: '/w/app', prompt: 'nested prompt' }), 'utf8')
     const { ctx, dispose } = await mount()
-    const first = await ctx.references.read(CLAUDE_REF, { limit: 2 })
-    const cursor = first.body.nextCursor!
-    await appendFile(join(claudeRoot, 'project-a', 'session.jsonl'), `${JSON.stringify({
-      type: 'user', cwd: '/w/app', message: { role: 'user', content: 'prompt 3' },
-    })}\n`, 'utf8')
-    const older = await ctx.references.read(CLAUDE_REF, { limit: 2, cursor })
-    expect(texts(older)).toEqual(['prompt 1', reply(1)])
+    const claude = await read(ctx, CLAUDE_REF.id)
+    expect(claude.origin).toBe(join(claudeRoot, 'project-a', 'session.jsonl'))
+    expect(texts(claude).join(' ')).toMatch(/prompt 0.*reply 0.*prompt 2.*reply 2/s)
+    expect(texts(await read(ctx, 'codex:rollout-1.jsonl'))[0]).toContain('wire up the parser')
+    expect(texts(await read(ctx, 'codex:2026/01/rollout-2.jsonl'))[0]).toContain('nested prompt')
+    expect(texts(await read(ctx, 'opencode:opencode.db#ses_a'))).toEqual(['question in a'])
+    expect(texts(await read(ctx, 'opencode:opencode.db#ses_b'))).toEqual(['question in b'])
     await dispose()
   })
 
-  it('expires once the file has shrunk under it', async () => {
-    const path = join(claudeRoot, 'project-a', 'session.jsonl')
-    const { ctx, dispose } = await mount()
-    const first = await ctx.references.read(CLAUDE_REF, { limit: 2 })
-    const cursor = first.body.nextCursor!
-    await truncate(path, 200)
-    await expect(ctx.references.read(CLAUDE_REF, { limit: 2, cursor }))
-      .rejects.toThrow(expect.objectContaining({ code: 'REFERENCE_CURSOR_EXPIRED' }))
+  it('look only in the configured locations, in their order', async () => {
+    const second = join(root, 'codex-two')
+    await mkdir(second)
+    await writeFile(join(second, 'rollout-1.jsonl'), codexTranscript(1, { cwd: '/w/app', prompt: 'the other copy' }), 'utf8')
+    await writeFile(join(second, 'only-here.jsonl'), codexTranscript(1, { cwd: '/w/app', prompt: 'second location' }), 'utf8')
+    const { ctx, dispose } = await mount({ extraRoots: [{ kind: 'codex', path: codexRoot }, { kind: 'codex', path: second }] })
+    expect(texts(await read(ctx, 'codex:rollout-1.jsonl'))[0]).toContain('wire up the parser')
+    expect(texts(await read(ctx, 'codex:only-here.jsonl'))[0]).toContain('second location')
+    await expect(read(ctx, CLAUDE_REF.id)).rejects.toMatchObject({ code: 'REFERENCE_NOT_FOUND' })
     await dispose()
   })
 
-  it('refuses a cursor minted for a different transcript', async () => {
-    const { ctx, dispose } = await mount()
-    const borrowed = (await ctx.references.read(CLAUDE_REF, { limit: 2 })).body.nextCursor!
-    await expect(ctx.references.read({ source: LOCAL_AGENT_SOURCE_ID, id: 'codex:rollout-1.jsonl' }, { limit: 2, cursor: borrowed }))
-      .rejects.toThrow(expect.objectContaining({ code: 'REFERENCE_INVALID_CURSOR' }))
+  it('keep the read limit and page with a fresh cursor', async () => {
+    const { ctx, dispose } = await mount({ maxReadTurns: 2 })
+    const last = await read(ctx, 'codex:rollout-1.jsonl')
+    expect(last.body.items).toHaveLength(2)
+    expect(last.body.hasOlder).toBe(true)
+    expect(texts(await read(ctx, 'codex:rollout-1.jsonl', { cursor: last.body.nextCursor }))[0]).toContain('wire up the parser')
     await dispose()
   })
 
-  it('refuses a cursor that is not one', async () => {
-    const { ctx, dispose } = await mount()
-    await expect(ctx.references.read(CLAUDE_REF, { limit: 2, cursor: 'not-a-cursor' }))
-      .rejects.toThrow(expect.objectContaining({ code: 'REFERENCE_INVALID_CURSOR' }))
-    await dispose()
-  })
-})
-
-describe('addressing', () => {
-  it('names a missing transcript rather than returning an empty conversation', async () => {
-    const { ctx, dispose } = await mount()
-    await expect(ctx.references.read({ source: LOCAL_AGENT_SOURCE_ID, id: 'claude-code:nope.jsonl' }, WINDOW))
-      .rejects.toThrow(expect.objectContaining({ code: 'REFERENCE_NOT_FOUND' }))
-    await dispose()
-  })
-
-  it.each([['no kind', 'session.jsonl'], ['an unknown kind', 'cursor:session.jsonl'], ['no path', 'codex:']])(
-    'rejects an id with %s',
-    async (_label, id) => {
-      const { ctx, dispose } = await mount()
-      await expect(ctx.references.read({ source: LOCAL_AGENT_SOURCE_ID, id }, WINDOW))
-        .rejects.toThrow(expect.objectContaining({ code: 'REFERENCE_NOT_FOUND' }))
-      await dispose()
-    },
-  )
-
-  it('refuses to escape a root with .. segments', async () => {
-    await writeFile(join(outside, 'secret.jsonl'), claudeTranscript(1, { cwd: '/w/app' }), 'utf8')
-    const { ctx, dispose } = await mount()
-    await expect(ctx.references.read({ source: LOCAL_AGENT_SOURCE_ID, id: `claude-code:../../${join(outside, 'secret.jsonl')}` }, WINDOW))
-      .rejects.toThrow(expect.objectContaining({ code: 'REFERENCE_NOT_FOUND' }))
-    await dispose()
-  })
-
-  it('refuses to follow a symlink pointing outside a root', async ({ skip }) => {
-    await writeFile(join(outside, 'secret.jsonl'), claudeTranscript(1, { cwd: '/w/app' }), 'utf8')
-    try {
-      await symlink(join(outside, 'secret.jsonl'), join(claudeRoot, 'link.jsonl'))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EPERM') skip()
-      throw error
-    }
-    // Containment is decided on the resolved real path, so a link inside the
-    // root cannot smuggle in a transcript from outside it.
-    const { ctx, dispose } = await mount()
-    await expect(ctx.references.read({ source: LOCAL_AGENT_SOURCE_ID, id: 'claude-code:link.jsonl' }, WINDOW))
-      .rejects.toThrow(expect.objectContaining({ code: 'REFERENCE_NOT_FOUND' }))
-    await dispose()
-  })
-
-  it('round-trips a reference id through its two halves', () => {
-    expect(referenceId('codex', join('2026', '01', 'rollout.jsonl'))).toBe('codex:2026/01/rollout.jsonl')
-  })
-
-  it('fails loudly on a file that parses to nothing', async () => {
+  it.each([
+    ['a missing transcript', 'claude-code:nope.jsonl', 'REFERENCE_NOT_FOUND'],
+    ['no kind', 'session.jsonl', 'REFERENCE_NOT_FOUND'],
+    ['an unknown kind', 'unknown:session.jsonl', 'REFERENCE_NOT_FOUND'],
+    ['no path', 'codex:', 'REFERENCE_NOT_FOUND'],
+    ['a directory', 'claude-code:project-a', 'REFERENCE_NOT_FOUND'],
+    ['a database without a conversation', 'opencode:opencode.db', 'REFERENCE_NOT_FOUND'],
+    ['a database with an empty conversation', 'opencode:opencode.db#', 'REFERENCE_NOT_FOUND'],
+    ['a conversation the database lacks', 'opencode:opencode.db#nope', 'REFERENCE_READ_FAILED'],
+    ['a file that parses to nothing', 'codex:junk.jsonl', 'REFERENCE_READ_FAILED'],
+    ['.. segments', 'claude-code:../../secret.jsonl', 'REFERENCE_NOT_FOUND'],
+  ])('fail with a clear code for %s', async (_label, id, code) => {
+    writeDatabase()
     await writeFile(join(codexRoot, 'junk.jsonl'), 'not json\nalso not json\n', 'utf8')
     const { ctx, dispose } = await mount()
-    // An empty success is indistinguishable from a broken reader, and the
-    // model would answer as though the session had said nothing.
-    await expect(ctx.references.read({ source: LOCAL_AGENT_SOURCE_ID, id: 'codex:junk.jsonl' }, WINDOW))
-      .rejects.toThrow(expect.objectContaining({ code: 'REFERENCE_READ_FAILED' }))
+    await expect(read(ctx, id)).rejects.toMatchObject({ code })
+    await dispose()
+  })
+
+  it('refuse a cursor the removed parser issued', async () => {
+    const { ctx, dispose } = await mount()
+    const old = Buffer.from(JSON.stringify({ v: 1, kind: 'index', size: 10, index: 2 })).toString('base64url')
+    for (const cursor of [old, 'not-a-cursor']) {
+      await expect(read(ctx, 'codex:rollout-1.jsonl', { cursor })).rejects.toMatchObject({ code: 'REFERENCE_INVALID_CURSOR' })
+    }
+    await dispose()
+  })
+
+  it('check the source switch on every read', async () => {
+    const { ctx, dispose } = await mount()
+    await expect(read(ctx, 'codex:rollout-1.jsonl')).resolves.toBeDefined()
+    const { preferences } = ctx.referenceLocalAgents
+    await preferences.update({ ...preferences.get(), enabledAgents: ['claude-code'] })
+    await expect(read(ctx, 'codex:rollout-1.jsonl')).rejects.toMatchObject({ code: 'SOURCE_DISABLED' })
+    await expect(ctx.referenceLocalAgents.importTarget('codex:rollout-1.jsonl')).rejects.toMatchObject({ code: 'SOURCE_DISABLED' })
+    await dispose()
+  })
+
+  it('drop the text when the source is switched off during the read', async () => {
+    const { ctx, dispose } = await mount()
+    const { preferences } = ctx.referenceLocalAgents
+    const parse = vi.mocked(readLocalConversation).getMockImplementation()!
+    vi.mocked(readLocalConversation).mockImplementationOnce(async (...args) => {
+      const page = await parse(...args)
+      await preferences.update({ ...preferences.get(), enabledAgents: ['claude-code'] })
+      return page
+    })
+    await expect(read(ctx, 'codex:rollout-1.jsonl')).rejects.toMatchObject({ code: 'SOURCE_DISABLED' })
+    await dispose()
+  })
+
+  it('refuse a path that leaves the allowed directory through a link', async () => {
+    await writeFile(join(outside, 'secret.jsonl'), codexTranscript(1, { cwd: '/w/app', prompt: 'secret' }), 'utf8')
+    // A junction needs no privilege on Windows, so this never has to be skipped.
+    await symlink(outside, join(codexRoot, 'link'), 'junction')
+    const { ctx, dispose } = await mount()
+    await expect(read(ctx, 'codex:link/secret.jsonl')).rejects.toMatchObject({ code: 'ACCESS_DENIED' })
+    await expect(ctx.referenceLocalAgents.importTarget('codex:link/secret.jsonl')).rejects.toMatchObject({ code: 'ACCESS_DENIED' })
+    // Refused before the file is opened: parsing this one would fail with another code.
+    await writeFile(join(outside, 'junk.jsonl'), 'not json\n', 'utf8')
+    await expect(read(ctx, 'codex:link/junk.jsonl')).rejects.toMatchObject({ code: 'ACCESS_DENIED' })
+    await dispose()
+  })
+
+  it.runIf(process.platform === 'win32')('refuse to climb out with Windows separators', async () => {
+    await writeFile(join(root, 'secret.jsonl'), codexTranscript(1, { cwd: '/w/app', prompt: 'secret' }), 'utf8')
+    const { ctx, dispose } = await mount()
+    await expect(read(ctx, 'codex:..\\secret.jsonl')).rejects.toMatchObject({ code: 'ACCESS_DENIED' })
+    await dispose()
+  })
+
+  it('still name an import target', async () => {
+    writeDatabase()
+    const { ctx, dispose } = await mount()
+    const service = ctx.referenceLocalAgents
+    expect(await service.importTarget('codex:rollout-1.jsonl')).toEqual({ format: 'codex', path: await realpath(join(codexRoot, 'rollout-1.jsonl')) })
+    expect(await service.importTarget('opencode:opencode.db#ses_a')).toEqual({
+      format: 'opencode', path: await realpath(join(databaseRoot, 'opencode.db')), sessionIds: ['ses_a'] })
     await dispose()
   })
 })

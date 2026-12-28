@@ -314,7 +314,7 @@ DeepSeek 和 Kimi 支持在来源卡片点击 **连接账号**：首次通过 Op
 - 发送时自动预览最近正文；按编号补读正文、关联工具细节和图片
 - 支持 `@codex:`、`@claude-code:`、`@gemini-cli:` 等 Agent 专属前缀
 
-引用只读，不修改本地记录；导入和交接摘要是通过 Chat Import 提供的独立操作。Claude Code 和 Codex 适配器曾用真实记录验证；其余格式主要通过测试样例验证，实际兼容性可能因工具版本而异。opencode、mimocode 和 zcode 的数据库读取需要 DSH 宿主运行时提供 `node:sqlite`。
+引用只读，不修改本地记录；导入和交接摘要是通过 Chat Import 提供的独立操作。Claude Code 和 Codex 的解析曾用真实记录验证；其余格式主要通过测试样例验证，实际兼容性可能因工具版本而异。opencode、mimocode 和 zcode 的数据库读取需要 DSH 宿主运行时提供 `node:sqlite`。
 
 #### 🧩 @Local plugins — 本地已安装和已配置的插件
 

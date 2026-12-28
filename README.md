@@ -315,7 +315,7 @@ The scanner runs in a separate process and caches metadata for 30 seconds. Parsi
 - Automatically previews recent body text; reads numbered messages, associated tool details and images on demand
 - Supports agent-specific prefixes such as `@codex:`, `@claude-code:`, and `@gemini-cli:`
 
-References read local history without modifying it. Import and handoff-summary actions are separate operations through Chat Import. Claude Code and Codex adapters have been checked against real transcripts; other formats are primarily fixture-tested and may vary by tool version. Database reads for opencode, mimocode, and zcode require `node:sqlite` in the DSH host runtime.
+References read local history without modifying it. Import and handoff-summary actions are separate operations through Chat Import. Claude Code and Codex parsing has been checked against real transcripts; other formats are primarily fixture-tested and may vary by tool version. Database reads for opencode, mimocode, and zcode require `node:sqlite` in the DSH host runtime.
 
 #### 🧩 @Local plugins — installed and configured plugins
 
