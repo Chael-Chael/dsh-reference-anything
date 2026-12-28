@@ -1,5 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { afterAll, afterEach, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { LocalConversationScanner } from '../src/local-conversation-scanner.ts'
@@ -7,7 +7,12 @@ import { ALL_LOCAL_AGENTS } from '../src/wire.ts'
 import { scanFormat } from '../src/chat-import-discovery.ts'
 // @ts-expect-error generated JavaScript bundle
 import { FORMATS } from '../vendor/chat-import-reader/scanners.mjs'
+import { removeTemp } from './helpers/temp.ts'
 
+// Scans of different paths share one worker process, as they do in the plugin.
+const shared = new LocalConversationScanner()
+afterAll(() => { shared.dispose() })
+// For tests that restart the worker themselves.
 let scanner = new LocalConversationScanner()
 afterEach(() => { scanner.dispose(); scanner = new LocalConversationScanner() })
 
@@ -30,13 +35,13 @@ it.each([
   try {
     await mkdir(dirname(path), { recursive: true })
     await writeFile(path, before)
-    const result = await scanner.scanDiscover({ format, path })
+    const result = await shared.scanDiscover({ format, path })
     expect(result.warnings).toEqual([])
     expect(result.sessions.length).toBeGreaterThan(0)
     expect(result.sessions.every(row => row.format === format && row.sessionId && row.sourcePath === path && row.importStatus === undefined)).toBe(true)
     expect(await readFile(path)).toEqual(before)
-    if (format.startsWith('copilot-')) expect((await scanner.scanDiscover({ format, path: dir })).sessions.length).toBeGreaterThan(0)
-  } finally { await rm(dir, { recursive: true, force: true }) }
+    if (format.startsWith('copilot-')) expect((await shared.scanDiscover({ format, path: dir })).sessions.length).toBeGreaterThan(0)
+  } finally { await removeTemp(dir) }
 
 })
 
@@ -45,9 +50,9 @@ it('reports database corruption and treats missing roots as empty', async () => 
   try {
     const path = join(dir, 'opencode.db')
     await writeFile(path, 'broken database')
-    expect((await scanner.scanDiscover({ format: 'opencode', path })).warnings).not.toEqual([])
-    expect(await scanner.scanDiscover({ format: 'codex', path: join(dir, 'missing') })).toEqual({ sessions: [], warnings: [] })
-  } finally { await rm(dir, { recursive: true, force: true }) }
+    expect((await shared.scanDiscover({ format: 'opencode', path })).warnings).not.toEqual([])
+    expect(await shared.scanDiscover({ format: 'codex', path: join(dir, 'missing') })).toEqual({ sessions: [], warnings: [] })
+  } finally { await removeTemp(dir) }
 })
 
 it('scans cached Doubao sessions from an IndexedDB directory without modifying it', async () => {
@@ -58,19 +63,19 @@ it('scans cached Doubao sessions from an IndexedDB directory without modifying i
     const raw = await readFile(resolve('tests/fixtures/chat-import-reader/doubao.leveldb-log'))
     const file = join(path, '000001.log')
     await writeFile(file, raw)
-    const result = await scanner.scanDiscover({ format: 'doubao', path: root })
+    const result = await shared.scanDiscover({ format: 'doubao', path: root })
     expect(result.warnings).toEqual([])
     expect(result.sessions.map(row => row.sessionId).sort()).toEqual(['conv-1', 'conv-2'])
     expect(result.sessions.every(row => row.sourcePath === path)).toBe(true)
     expect(await readFile(file)).toEqual(raw)
-  } finally { await rm(root, { recursive: true, force: true }) }
+  } finally { await removeTemp(root) }
 })
 
 it('cancellation does not destroy another caller sharing the scan', async () => {
   const input = { format: 'codex', path: resolve('tests/fixtures/chat-import-reader/codex-simple.jsonl') }
   const controller = new AbortController()
-  const cancelled = scanner.scanDiscover(input, controller.signal)
-  const other = scanner.scanDiscover(input)
+  const cancelled = shared.scanDiscover(input, controller.signal)
+  const other = shared.scanDiscover(input)
   controller.abort(new Error('cancelled'))
   await expect(cancelled).rejects.toThrow('cancelled')
   expect((await other).sessions.length).toBeGreaterThan(0)
@@ -96,7 +101,7 @@ it('persists each scan, answers a cold start from the saved snapshot, and rescan
     expect(await scanner.scanDiscover({ format: 'codex', path })).toEqual(stale)
     await vi.waitFor(async () => expect(await scanner.scanDiscover({ format: 'codex', path })).toEqual(first))
     expect(await scanner.scanDiscover({ format: 'codex', path })).toEqual(first)
-  } finally { await rm(dir, { recursive: true, force: true }) }
+  } finally { await removeTemp(dir) }
 })
 
 it('keeps per-file probes across workers: an unchanged file is not reread, a changed one is', async () => {
@@ -133,5 +138,5 @@ it('keeps per-file probes across workers: an unchanged file is not reread, a cha
     expect((await scanner.scanDiscover({ format: 'codex', path })).sessions[0]!.title).toBe(title)
     await vi.waitFor(() => expect(saves).toHaveBeenCalledTimes(2))
     expect(JSON.stringify(probes.get(key))).not.toContain('from probe')
-  } finally { await rm(dir, { recursive: true, force: true }) }
+  } finally { await removeTemp(dir) }
 })

@@ -1,5 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, writeFile, rm, mkdir, symlink } from 'node:fs/promises'
+import { afterAll, afterEach, expect, it, vi } from 'vitest'
+import { mkdtemp, readFile, writeFile, mkdir, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,25 +10,29 @@ import { chatImportReference, readChatImport } from '../src/chat-import-reader.t
 import { ALL_LOCAL_AGENTS } from '../src/wire.ts'
 import { scanFormat } from '../src/chat-import-discovery.ts'
 import { Worker } from 'node:worker_threads'
+import { removeTemp } from './helpers/temp.ts'
 
 const dirs: string[] = []
 async function temporary() { const dir = await mkdtemp(join(tmpdir(), 'reference-reader-')); dirs.push(dir); return dir }
-afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }) })
+afterEach(async () => { for (const dir of dirs.splice(0)) await removeTemp(dir) })
+// The availability check loads every parser, so all reads share one worker.
+let worker: Worker | undefined
+afterAll(async () => { await worker?.terminate() })
+function availability(target: { format: string; path: string; sessionId: string }): Promise<string> {
+  const current = worker ??= new Worker(new URL('../vendor/chat-import-reader/availability-worker.mjs', import.meta.url))
+  return new Promise((resolve, reject) => {
+    current.once('message', value => { current.off('error', reject); resolve(value.state) })
+    current.once('error', reject)
+    current.postMessage({ id: 'test', target })
+  })
+}
 const read = async (format: string, path: string, sessionId = 'sample') => {
   const result = await readLocalConversation({ format, path, sessionId, limit: 100, detail: 'full' })
   const structured = await readLocalConversation({ format, path, sessionId, limit: 100, detail: 'full', structured: true }) as { revision: string; messages: Array<{ number: number }> }
   expect(structured.messages.map(row => row.number)).toEqual(structured.messages.map((_, i) => i + 1))
   const again = await readLocalConversation({ format, path, sessionId, limit: 1, detail: 'summary', structured: true, revision: structured.revision }) as { revision: string }
   expect(again.revision, `${format} projection must be deterministic`).toBe(structured.revision)
-  const worker = new Worker(new URL('../vendor/chat-import-reader/availability-worker.mjs', import.meta.url))
-  try {
-    const state = await new Promise<string>((resolve, reject) => {
-      worker.once('message', value => resolve(value.state))
-      worker.once('error', reject)
-      worker.postMessage({ id: 'test', target: { format, path, sessionId } })
-    })
-    expect(state, `${format} readable content must not be hidden`).not.toBe('empty')
-  } finally { await worker.terminate() }
+  expect(await availability({ format, path, sessionId }), `${format} readable content must not be hidden`).not.toBe('empty')
   return result
 }
 const jsonl = (records: unknown[]) => records.map(record => JSON.stringify(record)).join('\n')
