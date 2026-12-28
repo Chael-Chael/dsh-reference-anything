@@ -23,16 +23,6 @@ vi.mock('node:fs/promises', async (loadOriginal) => {
   const actual = await loadOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
-    async writeFile(path: Parameters<typeof actual.writeFile>[0], data: Uint8Array | string, options?: object) {
-      if (selectedWriteFault.mode === 'partial-fail' && (options as { flag?: string } | undefined)?.flag === 'wx') {
-        selectedWriteFault.mode = 'none'
-        selectedWriteFault.path = String(path)
-        const partial = typeof data === 'string' ? data.slice(0, 1) : data.subarray(0, 1)
-        await actual.writeFile(path, partial, options)
-        throw new Error('injected attachment write failure')
-      }
-      return actual.writeFile(path, data, options)
-    },
     async open(path: Parameters<typeof actual.open>[0], flags: string | number, mode?: number) {
       const handle = await actual.open(path, flags, mode)
       if (selectedWriteFault.mode === 'none' || flags !== 'wx') return handle

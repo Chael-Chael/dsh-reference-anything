@@ -571,15 +571,12 @@ describe('OpenList host controls', () => {
     await service.removeMount('1'); expect(service.credentialGeneration()).toBe(initial + 3)
     expect((await service.credentials())?.generation).toBe(initial + 3)
   })
-  it('retries an admin request once with refreshed managed credentials', async () => {
+  it.each([
+    ['an HTTP 401', () => new Response('', { status: 401 })],
+    ['an official HTTP-200 code-401 envelope', () => json({ code: 401, message: 'expired' })],
+  ])('retries an admin request once with refreshed managed credentials after %s', async (_name, refusal) => {
     const headers: string[] = []
-    const client = new OpenListHostClient({ endpoint: 'http://localhost:5244', token: 'expired' }, { fetch: async (_url, init) => { headers.push(new Headers(init?.headers).get('authorization') ?? ''); return headers.length === 1 ? new Response('', { status: 401 }) : json({ code: 200, data: {} }) } }, async () => ({ endpoint: 'http://localhost:5244', token: 'fresh', mode: 'managed' }))
-    await client.connect()
-    expect(headers).toEqual(['expired', 'fresh'])
-  })
-  it('retries an official HTTP-200 code-401 admin envelope once', async () => {
-    const headers: string[] = []
-    const client = new OpenListHostClient({ endpoint: 'http://localhost:5244', token: 'expired' }, { fetch: async (_url, init) => { headers.push(new Headers(init?.headers).get('authorization') ?? ''); return headers.length === 1 ? json({ code: 401, message: 'expired' }) : json({ code: 200, data: {} }) } }, async () => ({ endpoint: 'http://localhost:5244', token: 'fresh', mode: 'managed' }))
+    const client = new OpenListHostClient({ endpoint: 'http://localhost:5244', token: 'expired' }, { fetch: async (_url, init) => { headers.push(new Headers(init?.headers).get('authorization') ?? ''); return headers.length === 1 ? refusal() : json({ code: 200, data: {} }) } }, async () => ({ endpoint: 'http://localhost:5244', token: 'fresh', mode: 'managed' }))
     await client.connect()
     expect(headers).toEqual(['expired', 'fresh'])
   })

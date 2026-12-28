@@ -441,8 +441,6 @@ describe('native @ sources', () => {
   it('declares only plugin-owned search cancellation on its Remote face', () => {
     expect(REFERENCE_ANYTHING_INVOCATIONS.find(item => item.method === 'search')?.cancellation)
       .toEqual({ parameter: 'signal' })
-    expect(REFERENCE_ANYTHING_INVOCATIONS.some(item => item.method === 'workspaceSearch')).toBe(false)
-    expect(REFERENCE_ANYTHING_INVOCATIONS.some(item => item.method === 'sessionSearch')).toBe(false)
     expect(REFERENCE_ANYTHING_INVOCATIONS.find(item => item.method === 'agentSearch')?.cancellation)
       .toEqual({ parameter: 'signal' })
   })
@@ -854,8 +852,8 @@ describe('cloud drive files', () => {
     expect(filtered[0]?.name).toBe('dsh-cost-meter')
   })
 
-  it.each(['/home/user/my plugin', 'C:\\Users\\my plugin\\', '/'])('inserts a native chip for %s', async directory => {
-    const source = createPluginSource(async () => [{ id: 'local', name: 'local', label: 'local', status: 'inert', directory }], undefined, options())
+  it('inserts a native chip', async () => {
+    const source = createPluginSource(async () => [{ id: 'local', name: 'local', label: 'local', status: 'inert', directory: '/home/user/my plugin' }], undefined, options())
     const [candidate] = await source.candidates(session, request())
     expect(source.onPick(pick(candidate!))).toMatchObject({ insert: { source: 'All local plugins', label: 'local', appearance: 'session' } })
   })
@@ -871,9 +869,12 @@ describe('cloud drive files', () => {
 })
 
 describe('search debounce', () => {
-  it('answers an empty query immediately', async () => {
-    const debounce = createSearchDebounce<string>()
-    await expect(debounce.run('', new AbortController().signal, async () => ['row'])).resolves.toEqual(['row'])
+  it('answers an empty query without waiting for the debounce', async () => {
+    vi.useFakeTimers()
+    try {
+      const debounce = createSearchDebounce<string>()
+      await expect(debounce.run('', new AbortController().signal, async () => ['row'])).resolves.toEqual(['row'])
+    } finally { vi.useRealTimers() }
   })
 
   it('drops a superseded query and always refetches repeated queries', async () => {

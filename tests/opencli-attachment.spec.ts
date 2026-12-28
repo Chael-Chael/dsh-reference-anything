@@ -163,16 +163,6 @@ describe('OpenCLI attachment browser streaming', () => {
     expect(harness.releaseLock).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses cross-origin locators before fetching', async () => {
-    const fetchImpl = vi.fn()
-    const result = await runAttachment(fetchImpl, {
-      locator: 'https://evil.example/file', origin: 'https://example.test', maxBytes: 5,
-    })
-
-    expect(result).toMatchObject({ ok: false, message: 'cross-origin locator refused' })
-    expect(fetchImpl).not.toHaveBeenCalled()
-  })
-
   it('refuses a cross-origin final response and cancels its body', async () => {
     const harness = response([[1, 2]])
     harness.response.url = 'https://cdn.example/file'

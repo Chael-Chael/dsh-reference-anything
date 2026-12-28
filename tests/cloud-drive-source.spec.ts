@@ -80,89 +80,22 @@ describe('cloud drive source safeguards survive the OpenList migration', () => {
       expect([...bytes.bytes]).toEqual([1, 2, 3, 4])
     } finally { await dispose() }
   })
-  it('rejects a truncated attachment download when the provider reports its total size', async () => {
-    const drive = new StubDrive(
-      { kind: 'openlist', id: '/report.pdf', path: '/report.pdf', name: 'report.pdf', size: 4, isDirectory: false },
-      new Uint8Array([1, 2, 3, 4]),
-      { bytes: new Uint8Array([1, 2]), ranged: true, totalSize: 4 },
-    )
+  it.each([
+    { name: 'rejects a truncated download when the provider reports its total size', size: 4, got: { bytes: new Uint8Array([1, 2]), ranged: true, totalSize: 4 }, code: 'REFERENCE_READ_FAILED' },
+    { name: 'rejects a truncated download when the provider omits its total size', size: 4, got: { bytes: new Uint8Array([1, 2]), ranged: true }, code: 'REFERENCE_READ_FAILED' },
+    { name: 'accepts a completed download when both sizes are unknown', size: 0, got: { bytes: new Uint8Array([1, 2, 3, 4]), ranged: false } },
+    { name: 'rejects an unknown-size ranged download whose completeness cannot be proven', size: 0, got: { bytes: new Uint8Array([1, 2, 3, 4]), ranged: true }, code: 'REFERENCE_READ_FAILED' },
+    { name: 'rejects a provider total that contradicts the indexed size', size: 4, got: { bytes: new Uint8Array([1, 2]), ranged: true, totalSize: 2 }, code: 'REFERENCE_READ_FAILED' },
+    { name: 'rejects an oversized file from metadata without downloading it', size: 11, got: undefined, code: 'ATTACHMENT_TOO_LARGE', reads: 0 },
+    { name: 'rejects an oversized file returned by the provider', size: 4, got: { bytes: new Uint8Array(11), ranged: false, totalSize: 11 }, code: 'ATTACHMENT_TOO_LARGE' },
+  ])('attachment: $name', async ({ size, got, code, reads = 1 }) => {
+    const drive = new StubDrive({ kind: 'openlist', id: '/report.pdf', path: '/report.pdf', name: 'report.pdf', size, isDirectory: false }, new Uint8Array(size), got)
     const { ctx, dispose } = await mount(drive)
     try {
-      const ref = { source: 'cloud-drive', id: 'openlist:eyJ2IjoxLCJwYXRoIjoiL3JlcG9ydC5wZGYifQ' }
-      await expect(ctx.referenceCloudDrive.attachment(ref, 10)).rejects.toMatchObject({ code: 'REFERENCE_READ_FAILED' })
-    } finally { await dispose() }
-  })
-  it('rejects a truncated attachment download when the provider omits its total size', async () => {
-    const drive = new StubDrive(
-      { kind: 'openlist', id: '/report.pdf', path: '/report.pdf', name: 'report.pdf', size: 4, isDirectory: false },
-      new Uint8Array([1, 2, 3, 4]),
-      { bytes: new Uint8Array([1, 2]), ranged: true },
-    )
-    const { ctx, dispose } = await mount(drive)
-    try {
-      const ref = { source: 'cloud-drive', id: 'openlist:eyJ2IjoxLCJwYXRoIjoiL3JlcG9ydC5wZGYifQ' }
-      await expect(ctx.referenceCloudDrive.attachment(ref, 10)).rejects.toMatchObject({ code: 'REFERENCE_READ_FAILED' })
-    } finally { await dispose() }
-  })
-  it('accepts a completed attachment when both metadata and provider total size are unknown', async () => {
-    const drive = new StubDrive(
-      { kind: 'openlist', id: '/report.pdf', path: '/report.pdf', name: 'report.pdf', size: 0, isDirectory: false },
-      new Uint8Array([1, 2, 3, 4]),
-      { bytes: new Uint8Array([1, 2, 3, 4]), ranged: false },
-    )
-    const { ctx, dispose } = await mount(drive)
-    try {
-      const ref = { source: 'cloud-drive', id: 'openlist:eyJ2IjoxLCJwYXRoIjoiL3JlcG9ydC5wZGYifQ' }
-      await expect(ctx.referenceCloudDrive.attachment(ref, 10)).resolves.toMatchObject({ bytes: new Uint8Array([1, 2, 3, 4]) })
-    } finally { await dispose() }
-  })
-  it('rejects an unknown-size ranged attachment whose completeness cannot be proven', async () => {
-    const drive = new StubDrive(
-      { kind: 'openlist', id: '/report.pdf', path: '/report.pdf', name: 'report.pdf', size: 0, isDirectory: false },
-      new Uint8Array([1, 2, 3, 4]),
-      { bytes: new Uint8Array([1, 2, 3, 4]), ranged: true },
-    )
-    const { ctx, dispose } = await mount(drive)
-    try {
-      const ref = { source: 'cloud-drive', id: 'openlist:eyJ2IjoxLCJwYXRoIjoiL3JlcG9ydC5wZGYifQ' }
-      await expect(ctx.referenceCloudDrive.attachment(ref, 10)).rejects.toMatchObject({ code: 'REFERENCE_READ_FAILED' })
-    } finally { await dispose() }
-  })
-  it('rejects a provider total that contradicts indexed file size', async () => {
-    const drive = new StubDrive(
-      { kind: 'openlist', id: '/report.pdf', path: '/report.pdf', name: 'report.pdf', size: 4, isDirectory: false },
-      new Uint8Array([1, 2, 3, 4]),
-      { bytes: new Uint8Array([1, 2]), ranged: true, totalSize: 2 },
-    )
-    const { ctx, dispose } = await mount(drive)
-    try {
-      const ref = { source: 'cloud-drive', id: 'openlist:eyJ2IjoxLCJwYXRoIjoiL3JlcG9ydC5wZGYifQ' }
-      await expect(ctx.referenceCloudDrive.attachment(ref, 10)).rejects.toMatchObject({ code: 'REFERENCE_READ_FAILED' })
-    } finally { await dispose() }
-  })
-  it('rejects an oversized attachment from metadata without downloading it', async () => {
-    const drive = new StubDrive(
-      { kind: 'openlist', id: '/report.pdf', path: '/report.pdf', name: 'report.pdf', size: 11, isDirectory: false },
-      new Uint8Array(11),
-    )
-    const { ctx, dispose } = await mount(drive)
-    try {
-      const ref = { source: 'cloud-drive', id: 'openlist:eyJ2IjoxLCJwYXRoIjoiL3JlcG9ydC5wZGYifQ' }
-      await expect(ctx.referenceCloudDrive.attachment(ref, 10)).rejects.toMatchObject({ code: 'ATTACHMENT_TOO_LARGE' })
-      expect(drive.reads).toBe(0)
-    } finally { await dispose() }
-  })
-  it('rejects an oversized attachment returned by the provider', async () => {
-    const drive = new StubDrive(
-      { kind: 'openlist', id: '/report.pdf', path: '/report.pdf', name: 'report.pdf', size: 4, isDirectory: false },
-      new Uint8Array([1, 2, 3, 4]),
-      { bytes: new Uint8Array(11), ranged: false, totalSize: 11 },
-    )
-    const { ctx, dispose } = await mount(drive)
-    try {
-      const ref = { source: 'cloud-drive', id: 'openlist:eyJ2IjoxLCJwYXRoIjoiL3JlcG9ydC5wZGYifQ' }
-      await expect(ctx.referenceCloudDrive.attachment(ref, 10)).rejects.toMatchObject({ code: 'ATTACHMENT_TOO_LARGE' })
-      expect(drive.reads).toBe(1)
+      const download = ctx.referenceCloudDrive.attachment({ source: 'cloud-drive', id: 'openlist:eyJ2IjoxLCJwYXRoIjoiL3JlcG9ydC5wZGYifQ' }, 10)
+      if (code) await expect(download).rejects.toMatchObject({ code })
+      else await expect(download).resolves.toMatchObject({ bytes: got!.bytes })
+      expect(drive.reads).toBe(reads)
     } finally { await dispose() }
   })
   it('drops cached listings immediately when the OpenList credential generation changes', async () => {

@@ -179,9 +179,9 @@ it('preserves all Unicode text across bounded pages and never loops', async () =
   const content = '中文🌏<references>\\"\n'.repeat(800)
   await writeFile(locator.path, lines({ type: 'session_meta', payload: { id: 'sample' } }, message('user', content), message('assistant', 'END')))
   const restored = await readAllText(localReferencePlugin(ctx), id, { budget: 900, signal: new AbortController().signal, cwd: root })
-  expect(restored).toEqual([content.replace(/\n$/u, ''), 'END'].map((value, index) => index === 0 ? restored[0] : value))
   const doc = await loadLocalReference(ctx, agent, locator)
-  expect(restored[0]).toBe(doc.messages[0]!.text)
+  expect(doc.messages[0]!.text.trimEnd()).toBe(content.trimEnd())
+  expect(restored).toEqual([doc.messages[0]!.text, 'END'])
 })
 
 it('searches case-sensitively, starts reads at hits and pages hits without gaps', async () => {

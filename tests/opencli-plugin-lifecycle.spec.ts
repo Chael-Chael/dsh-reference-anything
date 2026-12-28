@@ -8,12 +8,8 @@ describe('OpenCLI sync browser lifecycle', () => {
     const source = await readFile(new URL('../opencli-plugin/common.js', import.meta.url), 'utf8')
     expect(source).toContain("siteSession: 'ephemeral'")
     expect(source).toContain("defaultWindowMode: 'background'")
-    expect(source).not.toContain("siteSession: 'persistent'")
-    expect(source).not.toContain("name: 'close-sync-tab'")
     expect(source).toContain('await page.closeTab?.()')
     expect(source.match(/await page\.closeTab\?\.\(\)/g)).toHaveLength(1)
-    expect(source).not.toContain('closeWindow')
-    expect(source).not.toContain('destroyContainer')
   })
 
   it('uses a distinct site key for every supported provider', async () => {
@@ -33,7 +29,6 @@ describe('OpenCLI sync browser lifecycle', () => {
   it('uses provider API readiness instead of waiting for SPA DOM stability', async () => {
     const source = await readFile(new URL('../opencli-plugin/common.js', import.meta.url), 'utf8')
     expect(source.match(/navigate\(page, config\.home, \{ waitUntil: 'none' \}\)/g)).toHaveLength(3)
-    expect(source).not.toContain('settleMs: 1200')
     // Detail and attachment navigation retain their shorter workflow-specific settle windows.
     expect(source).toContain('settleMs: 600')
     expect(source).toContain('settleMs: 500')

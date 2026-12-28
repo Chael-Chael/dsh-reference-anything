@@ -23,7 +23,6 @@ describe('local plugin discovery', () => {
     vi.spyOn(ctx.loader, 'import').mockImplementation(async name => name === 'cordis:include' ? Include : ({
       name, inject: name === 'waiting-plugin' ? ['missingService'] : [], apply: () => {},
     }))
-    ctx.provide('references', { settingsOf: () => ({ onlyLive: false, showDeepSeek: true }) } as never)
     remote = new LocalPluginRemote(ctx, () => ({ onlyLive: false, showDeepSeek: true }))
   })
   afterEach(async () => {

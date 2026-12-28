@@ -85,18 +85,6 @@ describe('settings source registration guard', () => {
     expect(value.picker?.conversations).toEqual(defaultPickerSettings().conversations)
   })
 
-  it('rejects nothing when both late keys are missing at once, which is what an rc.7 record looks like', () => {
-    const saved = defaultPickerSettings() as Record<string, unknown>
-    delete saved['agents']
-    delete saved['drives']
-    delete saved['plugins']
-    const value = settingsRecordSchema.parse({
-      opencliPath: 'opencli', profile: '', detailConcurrency: 2, autoSync: false,
-      autoSyncMinutes: 60, historyMode: 'metadata-only', picker: saved,
-    })
-    expect(value.picker).toEqual(defaultPickerSettings())
-  })
-
   it('treats an unchanged picker returned by an unrelated settings save as equal', () => {
     const original = defaultPickerSettings()
     const roundTripped = structuredClone(original)

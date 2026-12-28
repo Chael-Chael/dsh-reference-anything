@@ -50,11 +50,11 @@ describe('source settings registry', () => {
     const domain = memoryDomain()
     await (domain as { table(name: string): { put(key: string, value: unknown): Promise<void> } }).table('settings').put('a', { origin: 'user', value: { size: 'big' } })
     const registry = new SourceSettingsRegistry()
-    await registry.attach(domain)
     const { handle } = registry.define('a', definition)
-    await handle.update({ size: 2 }).then(() => undefined)
+    await registry.attach(domain)
+    expect(handle.get()).toEqual({ size: 1 })
+    await handle.update({ size: 2 })
     expect(handle.get()).toEqual({ size: 2 })
-    expect(new SourceSettingsRegistry().define('a', definition).handle.get()).toEqual({ size: 1 })
   })
 
   it('notifies subscribers and frees the id when the defining plugin unloads', async () => {
