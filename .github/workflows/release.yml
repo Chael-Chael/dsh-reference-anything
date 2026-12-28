@@ -33,7 +33,8 @@ jobs:
         with:
           version: '11.22.0'
           run_install: false
-      - run: pnpm install --frozen-lockfile
+      # `npm run check` below builds lib from scratch, so skip the root `prepare` build.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: npm run check
       - name: Pack the checked Linux build
         if: runner.os == 'Linux'
