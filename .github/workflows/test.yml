@@ -1,9 +1,7 @@
+# EXPERIMENT ONLY: never merge.
 name: Cross-platform tests
 
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,7 +14,23 @@ concurrency:
 # Every platform runs typecheck, build and the whole test suite. Tests are split
 # into shards, and typecheck + build get their own runner, so they run side by side.
 jobs:
+  prep:
+    name: Prepare the slim lockfile (not part of the measurement)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: '11.22.0', run_install: false }
+      - run: |
+          for d in @lobehub/ui antd antd-style es-toolkit lucide-react polished; do sed -i "s|^overrides:|&\n  '@lobehub/icons>$d': '-'|" pnpm-workspace.yaml; done
+          node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('package.json','utf8'));Object.assign(p.devDependencies,{clsx:'2.1.1',diff:'9.0.0','mdast-util-gfm':'3.1.0','mdast-util-math':'3.0.0','micromark-extension-gfm':'3.0.0','micromark-extension-math':'3.1.0'});fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+          node -e "const fs=require('fs'),f='src/web-chat-token.ts',a='await import(\'@napi-rs/keyring\')',b='/** Native binding loads only';let s=fs.readFileSync(f,'utf8');if(!s.includes(a)||!s.includes(b))throw 1;s=s.replace(a,'await (keyring ??= import(\'@napi-rs/keyring\'))').replace(b,'let keyring: Promise<typeof import(\'@napi-rs/keyring\')> | undefined\n'+b);fs.writeFileSync(f,s)"
+          pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts
+          mkdir -p slim/src && cp package.json pnpm-lock.yaml pnpm-workspace.yaml slim/ && cp src/web-chat-token.ts slim/src/
+      - uses: actions/upload-artifact@v4
+        with: { name: slim, path: slim }
   test:
+    needs: prep
     name: Test (${{ matrix.os }}, ${{ matrix.shard }}/3)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -39,6 +53,10 @@ jobs:
           fetch || { sleep 5 && fetch; } || { sleep 10 && fetch; }
           git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - &slim
+        name: Overlay the slim dependency files (measurement only)
+        uses: actions/download-artifact@v4
+        with: { name: slim }
       # Runner images ship Node 24, but setup-node takes 5-9 s on Windows even then.
       - &node
         name: Use the preinstalled Node 24
@@ -80,6 +98,7 @@ jobs:
           retention-days: 14
 
   check:
+    needs: prep
     name: Typecheck and build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -89,6 +108,7 @@ jobs:
         os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
       - *checkout
+      - *slim
       - *node
       - *setup_node
       - *pnpm
