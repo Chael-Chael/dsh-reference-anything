@@ -4,4 +4,11 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - '@jackwener/opencli@2.0.0'
 overrides:
+  # Only the plain Mono.js marks are used; everything else @lobehub/icons pulls in is unused.
+  '@lobehub/icons>@lobehub/ui': '-'
+  '@lobehub/icons>antd': '-'
+  '@lobehub/icons>antd-style': '-'
+  '@lobehub/icons>es-toolkit': '-'
+  '@lobehub/icons>lucide-react': '-'
+  '@lobehub/icons>polished': '-'
   zustand: 5.0.15
