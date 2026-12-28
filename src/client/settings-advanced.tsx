@@ -67,7 +67,6 @@ export function AdvancedSettings({ state, picker, groups, agents, sourceOn, save
   }
   return <>
     <ShortcutRow picker={picker} groups={groups} agents={agents} state={state} sourceOn={sourceOn} patchGroup={patchGroup} t={t} />
-    <SettingRow label={t('settings.iconColor')}><IconColors picker={picker} onChange={savePicker} t={t} /></SettingRow>
     <Toggle label={t('page.expandAll')} checked={picker.displayMode === 'native-scroll'} onChange={on => { savePicker({ displayMode: on ? 'native-scroll' : 'collapse' }) }} />
     {importReady && <Toggle label={t('page.confirmImport')} checked={!picker.agents.skipConfirmation} onChange={on => { saveAgents({ skipConfirmation: !on }) }} />}
     {importReady && <Toggle label={t('page.summary')} checked={picker.agents.showSummary} onChange={showSummary => { saveAgents({ showSummary }) }} />}
@@ -110,22 +109,19 @@ function ShortcutRow({ picker, groups, agents, state, sourceOn, patchGroup, t }:
   </SettingRow>
 }
 
-/** One colour means the plain line icons; any other choice also switches to the coloured set. */
-function IconColors({ picker, onChange, t }: { picker: PickerSettings; onChange(next: Partial<PickerSettings>): void; t: T }) {
-  const mono = picker.iconStyle === 'minimal'
+export function IconColors({ picker, onChange, t }: { picker: PickerSettings; onChange(next: Partial<PickerSettings>): void; t: T }) {
   const color = picker.iconColor.toLowerCase()
   const custom = picker.iconCustomColor?.toLowerCase()
-  const customSelected = !mono && custom === color && !(KUBAI_COLOR_PRESETS as readonly string[]).includes(color)
+  const customSelected = custom === color && !(KUBAI_COLOR_PRESETS as readonly string[]).includes(color)
   const swatch = (label: string, checked: boolean, className: string, next: Partial<PickerSettings>, background?: string) =>
     <button key={label} type="button" role="radio" aria-checked={checked} aria-label={label} title={label} className={`dsh_ref_icon_color ${className}`} style={background ? { background } : undefined} onClick={() => { onChange(next) }} />
   return <div className="dsh_ref_icon_colors" role="radiogroup" aria-label={t('settings.iconColor')}>
-    {swatch(t('page.iconMono'), mono, 'dsh_ref_icon_color_mono', { iconStyle: 'minimal' })}
-    {swatch(t('settings.iconColorMulti'), !mono && color === 'multi', 'dsh_ref_icon_color_multi', { iconStyle: 'vivid', iconColor: 'multi' })}
-    {KUBAI_COLOR_PRESETS.map(preset => swatch(preset, !mono && color === preset, '', { iconStyle: 'vivid', iconColor: preset }, preset))}
+    {swatch(t('settings.iconColorMulti'), color === 'multi', 'dsh_ref_icon_color_multi', { iconColor: 'multi' })}
+    {KUBAI_COLOR_PRESETS.map(preset => swatch(preset, color === preset, '', { iconColor: preset }, preset))}
     <span className="dsh_ref_icon_color dsh_ref_icon_color_custom" data-defined={custom !== undefined || undefined} role="radio" aria-checked={customSelected} title={t('settings.iconColorCustom')} style={custom !== undefined ? { background: custom } : undefined}>
       {custom === undefined && <span aria-hidden="true">+</span>}
       {/* A defined custom colour is selected by the first click; the next one opens the native picker to change it. */}
-      <input type="color" value={custom ?? '#4176e6'} aria-label={t('settings.iconColorCustom')} onClick={event => { if (custom !== undefined && !customSelected) { event.preventDefault(); onChange({ iconStyle: 'vivid', iconColor: custom }) } }} onChange={event => { const hex = event.currentTarget.value.toLowerCase(); onChange({ iconStyle: 'vivid', iconColor: hex, iconCustomColor: hex }) }} />
+      <input type="color" value={custom ?? '#4176e6'} aria-label={t('settings.iconColorCustom')} onClick={event => { if (custom !== undefined && !customSelected) { event.preventDefault(); onChange({ iconColor: custom }) } }} onChange={event => { const hex = event.currentTarget.value.toLowerCase(); onChange({ iconColor: hex, iconCustomColor: hex }) }} />
     </span>
   </div>
 }

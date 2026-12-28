@@ -137,3 +137,5 @@
 
 - [x] 2026-12-28 合并首次引导和设置，见 tests/onboarding.spec.ts 和 .codex-tmp/swarm/reports/connect.png。
 - [~] 3081 实测首屏 Agent 统计等待超过 40 秒，待排查。
+
+- [x] 2026-12-29 设置页布局与 Kubai Icons 独立开关，见 tests/client-manage.spec.tsx 与 .codex-tmp/ui-focused.log；3081 实测 320–960px。

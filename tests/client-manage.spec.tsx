@@ -319,6 +319,15 @@ describe('settings update bar', () => {
     expect(update.compareDocumentPosition(workspace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('switches Kubai Icons without losing the selected color', async () => {
+    const save = vi.fn(async () => {})
+    const picker = { ...defaultPickerSettings(), iconStyle: 'vivid' as const, iconColor: '#4176e6' }
+    const el = renderSettings({ settings: { ...settings, picker } }, { save })
+    expect(el.querySelector('.dsh_ref_icon_colors')).toBeTruthy()
+    await act(async () => { toggleNamed(el, 'Kubai Icons')!.click() })
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ picker: expect.objectContaining({ iconStyle: 'minimal', iconColor: '#4176e6' }) }))
+  })
+
   it('keeps the version, the update check, the guide and the repository link below the settings', async () => {
     const checkUpdate = vi.fn(async () => {})
     const openGuide = vi.fn()

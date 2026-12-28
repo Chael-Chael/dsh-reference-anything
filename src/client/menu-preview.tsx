@@ -49,7 +49,6 @@ export function MenuPreview({ groups, settings, displayMode, active, t }: {
     return samples.length ? [{ ...group, samples, limit }] : []
   })
   return <section className="dsh_ref_menu_preview" aria-label={t('preview.title')}>
-    <div className="dsh_ref_preview_caption">{t('preview.title')}</div>
     <MenuSurface className="dsh_ref_preview_surface">
       <div ref={viewport} className="dsh_ref_preview_viewport" tabIndex={0}>
         {visible.length ? visible.map(({ id, label, samples, limit }) => <div key={id} data-preview-group={id} data-preview-active={active === id ? '' : undefined}>

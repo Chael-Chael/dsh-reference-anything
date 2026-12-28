@@ -9,9 +9,8 @@ import { defaultGroupSettings, defaultPickerSettings, pickerSourceSchema, type C
 import { syncProgressFraction, type AgentStats, type BrowsePage, type BrowserProfile, type Health, type OpenListDriver, type OpenListMount, type OpenListStatus, type PackageUpdateStatus, type ProviderStats, type StorageStats, type SyncStatus } from './remote.ts'
 import { PickerSourceLogo } from './provider-icons.tsx'
 import type { SetupStage } from './health.ts'
-import { REFERENCE_ANYTHING_LOGO } from './logo.ts'
 import { MenuPreview } from './menu-preview.tsx'
-import { AdvancedSettings } from './settings-advanced.tsx'
+import { AdvancedSettings, IconColors } from './settings-advanced.tsx'
 import { ConnectionProblems } from './settings-connection.tsx'
 import { DshMenuSelect, DshSwitch, PROVIDERS, PROVIDER_LABEL, SettingsDisclosure, type T } from './settings-controls.tsx'
 import { AgentRows, PlatformRows, listedAgents } from './settings-sources.tsx'
@@ -280,7 +279,13 @@ export function ConversationSettings({ useScope, save, sync, tokenConnect, cance
   const notes = showReleaseNotes && update?.releaseNotes && <div className="dsh_ref_update_notes"><div className="dsh_ref_update_markdown"><ReactMarkdown disallowedElements={['img']} components={{ a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" /> }}>{update.releaseNotes}</ReactMarkdown></div>{update.releaseUrl && <a href={update.releaseUrl} target="_blank" rel="noreferrer">{t('settings.fullReleaseNotes')}</a>}</div>
   return <section className="dsh_ref_settings">
     <div className="dsh_ref_notice_layer">{state.notice && <div className="dsh_ref_notice" role="status">{state.notice}</div>}</div>
-    <header className="dsh_ref_header"><div className="dsh_ref_header_brand"><img src={REFERENCE_ANYTHING_LOGO} alt=""/><h2>{t('settings.title')}</h2></div></header>
+    <header className="dsh_ref_header">
+      <span className="dsh_ref_preview_caption">{t('preview.title')}</span>
+      <div className="dsh_ref_icon_options">
+        {picker.iconStyle === 'vivid' && <IconColors picker={picker} onChange={patch => { savePicker({ ...picker, ...patch }) }} t={t} />}
+        <label className="dsh_ref_line_control">Kubai Icons<DshSwitch label="Kubai Icons" checked={picker.iconStyle === 'vivid'} onChange={on => { savePicker({ ...picker, iconStyle: on ? 'vivid' : 'minimal' }) }} /></label>
+      </div>
+    </header>
     {update?.updateAvailable && <section className="dsh_ref_update_bar is_available" aria-label={t('settings.updateTitle')}>
       <strong>{t('settings.updateAvailable', { version: update.latestVersion })}</strong>
       <div className="dsh_ref_update_actions">{notesButton}<Button className="is_primary" type="button" disabled={Boolean(busyAction)} onClick={() => {
