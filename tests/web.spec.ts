@@ -1,4 +1,6 @@
-import { normalize } from 'node:path'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, normalize } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { ReferenceAnythingRemote } from '../src/host.ts'
@@ -36,6 +38,28 @@ describe('external conversation Remote availability', () => {
     expect(rows.map(row => row.label)).toEqual(['read-error', 'readable'])
     expect(rows.every(row => !row.importStatus && row.referenceId)).toBe(true)
     expect((await remote.agentStats(signal)).find(row => row.agent === 'codex')).toMatchObject({ conversations: 2, readable: true })
+  })
+  it('neither scans nor counts Agents that are off, not even a configured extra folder', async () => {
+    const { ctx, preferences, scanDiscover, remote, signal, agent } = setup()
+    await preferences.update({ ...preferences.get(), enabledAgents: ['claude-code'] })
+    const importScan = vi.fn(async (_input: { format: string }) => ({ sessions: [], warnings: [] }))
+    ctx.provide('chatImport', { scanDiscover: importScan })
+    await remote.warm(signal)
+    await remote.agentSearch(agent, { query: '', limit: 100 }, signal)
+    const stats = await remote.agentStats(signal)
+    expect(new Set([...scanDiscover.mock.calls, ...importScan.mock.calls].map(([input]) => input.format))).toEqual(new Set(['claude']))
+    expect(stats.find(row => row.agent === 'codex')).toMatchObject({ conversations: 0 })
+    expect(stats.find(row => row.agent === 'codex')).not.toHaveProperty('error')
+  })
+  it('tells whether the folder of an Agent that is off exists', async () => {
+    const { preferences, remote, signal } = setup()
+    const directory = mkdtempSync(join(tmpdir(), 'ref-agent-off-'))
+    try {
+      await preferences.update({ ...preferences.get(), enabledAgents: [], agentDirectories: { trae: directory, vibe: join(directory, 'missing') } })
+      const stats = await remote.agentStats(signal)
+      expect(stats).toHaveLength(36)
+      expect(stats.find(row => row.agent === 'trae')).toMatchObject({ conversations: 0, detected: true })
+    } finally { rmSync(directory, { recursive: true }) }
   })
   it('filters category before scanning, deduplicates custom paths and respects disabled sources', async () => {
     const { scanDiscover, remote, signal, agent } = setup()

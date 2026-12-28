@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { createHash } from 'node:crypto'
+import { access } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { z } from 'zod'
 import { AgentScanCache } from '../../agent-scan-cache.ts'
@@ -55,10 +56,16 @@ export function agentMatchText(row: { title?: string | null; project?: string | 
   return [row.title, row.project, row.sourcePath].filter(Boolean).join('\n').toLowerCase()
 }
 
+/** Whether a path exists; its content is not looked at. */
+async function folderExists(path: string): Promise<boolean> {
+  try { await access(path); return true } catch { return false }
+}
+
 /** Scan requests for the enabled agents: deployment roots, defaults and custom directories. */
 function scanRequests(agents: LocalAgentService): Array<{ format: string; path?: string }> {
   const settings = agents.preferences.get()
-  const requests: Array<{ format: string; path?: string }> = agents.discoveryPolicy().roots.map(root => ({ format: scanFormat(root.kind), path: root.path }))
+  const requests: Array<{ format: string; path?: string }> = agents.discoveryPolicy().roots
+    .filter(root => settings.enabledAgents.includes(root.kind as LocalAgent)).map(root => ({ format: scanFormat(root.kind), path: root.path }))
   for (const kind of ALL_LOCAL_AGENTS) {
     if (!settings.enabledAgents.includes(kind)) continue
     const format = scanFormat(kind)
@@ -255,13 +262,17 @@ export class LocalAgentRemote extends TypertRemoteService {
     }
   }
 
+  /**
+   * Conversation counts of the Agents that are on. One that is off is never scanned:
+   * the only thing asked is whether its folder exists, so the settings page can offer its switch.
+   */
   async agentStats(signal: AbortSignal) {
     signal.throwIfAborted()
     const agents = this.ctx.get('referenceLocalAgents')
     if (agents === undefined) return []
     const settings = agents.preferences.get()
     const rows: AgentStats[] = []
-    for (const kind of ALL_LOCAL_AGENTS) {
+    for (const kind of settings.enabledAgents) {
       const format = scanFormat(kind)
       signal.throwIfAborted()
       const sessions = new Set<string>()
@@ -282,13 +293,15 @@ export class LocalAgentRemote extends TypertRemoteService {
       }
       rows.push({ agent: kind, conversations: sessions.size, ...(errors.length ? { error: errors.join('\n') } : {}) })
     }
+    for (const agent of ALL_LOCAL_AGENTS) if (!settings.enabledAgents.includes(agent)) rows.push({ agent, conversations: 0 })
     const roots = localConversationRoots()
-    return rows.map(row => {
+    return Promise.all(rows.map(async row => {
       const root = roots?.[scanFormat(row.agent)]
       const custom = settings.agentDirectories[row.agent]
       const paths = [...new Set([...(Array.isArray(root) ? root : root ? [root] : []), ...(custom ? [custom] : [])])]
-      return { ...row, ...(roots ? { paths } : {}), readable: true }
-    })
+      const detected = row.conversations > 0 || (await Promise.all(paths.map(path => folderExists(expandRoot(path, homedir()) ?? path)))).includes(true)
+      return { ...row, detected, ...(roots ? { paths } : {}), readable: true }
+    }))
   }
 
   /**

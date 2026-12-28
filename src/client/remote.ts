@@ -19,7 +19,7 @@ export interface SearchResult extends ConversationRow {
 export interface AgentCandidate { id: string; kind: string; label: string; provider: string; updatedAt?: number; referenceId?: string; importOnly?: boolean; importStatus?: 'imported' | 'partial' | 'not-imported' | 'archived'; warning?: string
   /** Lowercased title, project and path; present only in a catalog, for local filtering. */
   match?: string }
-export interface AgentStats { agent: LocalAgent; conversations: number; error?: string; unavailable?: boolean; paths?: string[]; readable?: boolean }
+export interface AgentStats { agent: LocalAgent; /** 0 for an Agent that is off: it is not counted. */ conversations: number; /** Its folder is on this computer. */ detected?: boolean; error?: string; unavailable?: boolean; paths?: string[]; readable?: boolean }
 /** One cloud-drive file offered by the `@` menu; `origin` is a display path, never a URL. */
 export interface DriveCandidate { id: string; label: string; provider: string; origin?: string; updatedAt?: number; searchIncomplete?: boolean; isDirectory?: boolean }
 export interface LocalPluginCandidate {

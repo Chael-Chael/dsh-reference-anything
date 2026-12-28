@@ -710,11 +710,14 @@ export function apply(ctx: ClientContext): void {
   const save = async (settings: SettingsRecord): Promise<boolean> => {
     if (!remote || !settingsKnown) return false
     try {
+      const agentsBefore = scope.getSnapshot().settings.enabledAgents
       const value = unwrap(await remote.settingsUpdate(settings))
       // Enabled agents, scope and directories decide what the catalogs hold.
       agentCatalogs.clear(); listCatalogs.clear(); menuQuery.clear(); conversationCatalogs.clear()
       applySources?.(value.picker)
       notices.show(t('notice.settingsSaved'), { settings: value, error: undefined })
+      // An Agent that was off has never been counted.
+      if (value.enabledAgents.some(agent => !agentsBefore.includes(agent))) void refreshAgentStats()
       return true
     } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error), notice: undefined }); return false }
   }
