@@ -74,7 +74,7 @@ it('looks each file up once per listing and sees changes in the next one', async
   const dir = await mkdtemp(join(tmpdir(), 'ref-pass-')); dirs.push(dir)
   const cache = new ConversationAvailability(); caches.push(cache)
   const ids = [1, 2, 3].map(n => `0f3a7c1e-1111-4222-8333-00000000000${n}`)
-  const targets = []
+  const targets: Parameters<ConversationAvailability['visible']>[0][] = []
   for (const [index, id] of ids.entries()) {
     const day = join(dir, 'sessions', '2026', '11', `1${index}`); await mkdir(day, { recursive: true })
     const path = join(day, `rollout-2026-11-1${index}T10-00-00-${id}.jsonl`)
