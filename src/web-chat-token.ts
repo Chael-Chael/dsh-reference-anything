@@ -20,10 +20,12 @@ const fileOrigins: Record<'deepseek' | 'kimi', readonly string[]> = { deepseek: 
 const scripts = { deepseek, kimi }
 const MAX_JSON_BYTES = 32 * 1024 * 1024
 
+/** Shared by concurrent calls; a failed import is forgotten so the next call tries again. */
+let keyring: Promise<typeof import('@napi-rs/keyring')> | undefined
 /** Native binding loads only when the user connects or reads a connected account. */
 export async function tokenEntry(id: string) {
   try {
-    const { AsyncEntry } = await import('@napi-rs/keyring')
+    const { AsyncEntry } = await (keyring ??= import('@napi-rs/keyring').catch(error => { keyring = undefined; throw error }))
     return credentialEntry(id, key => new AsyncEntry('dsh-reference-anything.web-chat', key, { linux: { store: 'secret-service' } }))
   } catch {
     throw new Error('System credential store unavailable; unlock/configure your OS keyring. No plaintext fallback is used.')
