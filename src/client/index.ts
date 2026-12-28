@@ -94,13 +94,16 @@ export function apply(ctx: ClientContext): void {
     if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
     return result.value
   }
-  const refreshOpenList = async (): Promise<void> => {
+  /** `polling` follows index progress: the driver catalogue on screen cannot change meanwhile, so it is not read again. */
+  const refreshOpenList = async (polling = false): Promise<void> => {
     if (!remote || !hostSourceLoaded(HOST_GROUPS.drives!.source, scope.getSnapshot().loadedSources)) return
     try {
-      const status = unwrap(await remote.openListStatus())
-      scope.set({ ...scope.getSnapshot(), openList: status })
+      const { openList: shown, openListDrivers: known } = scope.getSnapshot()
+      const reuse = polling && shown?.mode !== undefined && known !== undefined
+      const status = reuse ? shown : unwrap(await remote.openListStatus())
+      if (!reuse) scope.set({ ...scope.getSnapshot(), openList: status })
       const [drivers, mounts] = status.mode === undefined ? [undefined, undefined] : await Promise.all([
-        remote.openListDrivers().then(unwrap).catch(() => undefined), remote.openListMounts().then(unwrap).catch(() => undefined),
+        reuse ? known : remote.openListDrivers().then(unwrap).catch(() => undefined), remote.openListMounts().then(unwrap).catch(() => undefined),
       ])
       const finalStatus = status.mode === undefined ? status : unwrap(await remote.openListStatus())
       const previousMounts = scope.getSnapshot().openListMounts

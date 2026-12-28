@@ -114,6 +114,21 @@ it('unlocks the sync button when progress stays unreachable or the Host forgot t
   expect(forgotten.state().sync).toBeUndefined()
 })
 
+it('polls an indexing drive with mounts and status only', async () => {
+  const host = await mount({
+    openListStatus: () => ok({ state: 'running', installed: true, mode: 'managed' }),
+    openListDrivers: () => ok([{ name: 'Local', fields: [] }]), openListMounts: () => ok([]),
+  })
+  await vi.waitFor(() => expect(host.state().openListDrivers).toHaveLength(1))
+  host.calls.length = 0
+  await host.panel.refreshOpenList(true)
+  expect(host.calls).toEqual(['openListMounts', 'openListStatus'])
+  expect(host.state().openListDrivers).toHaveLength(1)
+  host.calls.length = 0
+  await host.panel.refreshOpenList()
+  expect(host.calls).toContain('openListDrivers')
+})
+
 it('shares recommendation candidates between sessions of one workspace', async () => {
   const host = await mount({}, { a: '/project', b: '/project', c: '/elsewhere' })
   const signal = new AbortController().signal

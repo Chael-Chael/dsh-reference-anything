@@ -24,7 +24,7 @@ export interface SettingsInjected {
   tokenConnect?(provider: 'deepseek' | 'kimi' | 'qwen' | 'qianwen' | 'doubao', disconnect: boolean): Promise<void>
   cancel(): Promise<void>
   refresh(): Promise<void>
-  refreshOpenList?(): Promise<void>
+  refreshOpenList?(polling?: boolean): Promise<void>
   quickRefreshOnOpen?(): Promise<void>
   setupAll(extensionPageOpened: boolean): Promise<void>
   discoverOpenCli(): Promise<void>
@@ -552,7 +552,7 @@ export function SyncProgress({ sync, t }: { sync: SyncStatus; t: T }) {
 
 /** A separate, read-only-with-respect-to-drive-files OpenList control plane. */
 export function CloudDrives({ state, save, pickDownloadDirectory, openDownloadDirectory, refreshOpenList, install, upgrade, connect, disconnect, createMount, disableMount, removeMount, reindexMount, t }: {
-  state: SettingsSnapshot; refreshOpenList(): Promise<void>; install(): Promise<void>; upgrade(rollback?: boolean): Promise<void>
+  state: SettingsSnapshot; refreshOpenList(polling?: boolean): Promise<void>; install(): Promise<void>; upgrade(rollback?: boolean): Promise<void>
   save(value: SettingsRecord): Promise<boolean | void>; pickDownloadDirectory?(): Promise<string | null>; openDownloadDirectory?(): Promise<void>
   connect(input: { endpoint: string; username?: string; password?: string; token?: string }): Promise<void>; disconnect(): Promise<void>
   createMount(input: { id?: string; mountPath: string; driver: string; addition: Record<string, unknown> }): Promise<void>; disableMount(id: string, disabled?: boolean): Promise<void>; removeMount(id: string): Promise<void>; reindexMount(id: string): Promise<{ supported: boolean; reason?: string }>; t: T
@@ -617,7 +617,7 @@ export function CloudDrives({ state, save, pickDownloadDirectory, openDownloadDi
   }, [status?.mode])
   useEffect(() => {
     if (!state.openListMounts?.some(mount => mount.indexStatus === 'running')) return
-    const timer = setInterval(() => { void refreshOpenList() }, 2_000)
+    const timer = setInterval(() => { void refreshOpenList(true) }, 2_000)
     return () => clearInterval(timer)
   }, [state.openListMounts, refreshOpenList])
   const act = (action: () => Promise<void>, operation?: OpenListStatus['state']) => { if (busy) return; setBusy(true); setOptimisticState(operation); void action().catch(() => undefined).finally(() => { setBusy(false); setOptimisticState(undefined) }) }
