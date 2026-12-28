@@ -163,6 +163,44 @@ describe('native @ sources', () => {
     expect(failed.name).not.toContain('Dependency update available')
   })
 
+  it('offers the connection steps instead of a sync that must fail', async () => {
+    const translate = (key: string, params?: Record<string, unknown>) => (en[key as keyof typeof en] ?? key).replace(/\{(\w+)\}/gu, (_, name: string) => String(params?.[name] ?? name))
+    let missing: 'platform' | 'setup' | undefined = 'platform'
+    let running = false
+    const actions = { sync: vi.fn(), connect: vi.fn(), missing: () => missing, lastSyncedAt: () => undefined, lastSourceResult: () => undefined,
+      status: () => running ? { jobId: 'j', status: 'running' as const, providers: [], completed: 0, total: 0, providerProgress: [] } : undefined }
+    const source = createConversationSource(async () => [], translate, options(), actions)
+    const rows = await source.candidates(session, request())
+    expect(rows.map(row => [row.name, row.description])).toEqual([['Connect ChatGPT, Claude and other web chats', undefined]])
+    expect(source.onPick(pick(rows[0]!))).toBe('handled')
+    expect(actions.connect).toHaveBeenCalledOnce()
+    expect(actions.sync).not.toHaveBeenCalled()
+    missing = 'setup'
+    expect((await source.candidates(session, request()))[0]!.name).toBe('Connect ChatGPT, Claude and other web chats')
+    // A sync that is already running keeps its progress row, and a working connection its sync row.
+    running = true
+    expect((await source.candidates(session, request()))[0]!.name).not.toContain('Connect')
+    running = false; missing = undefined
+    expect(source.onPick(pick((await source.candidates(session, request()))[0]!))).toBe('handled')
+    expect(actions.sync).toHaveBeenCalledOnce()
+  })
+
+  it('shows no drive row until a drive is connected', async () => {
+    const rows = (connected: boolean) => createCloudDriveSource(async () => [], undefined, options({ order: 35 }), () => connected).candidates(session, request())
+    expect(await rows(false)).toEqual([])
+    expect(await rows(true)).toHaveLength(1)
+  })
+
+  it('shows three rows per group with an empty search and six with one, unless another number is stored', async () => {
+    const rows = Array.from({ length: 9 }, (_, index) => ({ name: `skill${index}`, description: 'x' }))
+    const shown = async (limit: number, query: string) => (await createSkillSource(async () => rows as never, undefined, options({ limit })).candidates(session, request(query)))
+      .filter(row => row.name.startsWith('skill')).length
+    expect(await shown(6, '')).toBe(3)
+    expect(await shown(6, 'skill')).toBe(6)
+    expect(await shown(5, '')).toBe(5)
+    expect(await shown(5, 'skill')).toBe(5)
+  })
+
   it('routes a concrete chat alias to its provider', async () => {
     const search = vi.fn(async (_query: string, _provider: string | undefined) => [searchRow()])
     const source = createConversationSource(search, undefined, options({ sourceAliasTargets: { work: 'chatgpt' }, shortcuts: { work: 'conversations' } }))

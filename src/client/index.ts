@@ -52,6 +52,10 @@ const POLL_FAILURE_LIMIT = 5
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
+/** A progress query without any answer counts as unanswered after this long; otherwise the sync row could never unlock. */
+const POLL_TIMEOUT_MS = 30_000
+/** How long a new empty conversation may take to appear before we say that no project is open. */
+const COMPOSER_WAIT_MS = 3_000
     referenceCandidates: unknown
   }
 }
@@ -357,7 +361,7 @@ export function apply(ctx: ClientContext): void {
     const jobId = currentJob
     let status: SyncStatus | undefined
     try {
-      status = unwrap(await remote.syncStatus({ jobId }))
+      status = unwrap(await answered(remote.syncStatus({ jobId }), POLL_TIMEOUT_MS))
     } catch (error) {
       if (jobId !== currentJob || !poll) return
       // One lost reply does not end the sync. Give up only when progress stays
@@ -636,7 +640,10 @@ export function apply(ctx: ClientContext): void {
           unwrap(await remote.driveSearch({ query, limit: 100 }, signal)),
           scope.getSnapshot().settings.enabledDriveMounts,
         ).slice(0, limit)
-        }), t, optionsFor('drives'))
+        }), t, optionsFor('drives'), () => {
+        const chosen = scope.getSnapshot().settings.enabledDriveMounts
+        return (scope.getSnapshot().openListMounts ?? []).some(mount => mount.enabled && (!chosen || chosen.includes('/') || chosen.includes(mount.name)))
+      })
       activeDriveSource = source
       disposers.push(inputTriggers.registerSource(source))
     }
@@ -986,4 +993,14 @@ function message(error: unknown): string { return error instanceof Error ? error
 
 
 
+
+const delay = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms) })
+
+/** Reject when a request gets no answer at all in time; a late answer is dropped. */
+async function answered<T>(request: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([request, new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { reject(new Error('DSH did not answer in time')) }, timeoutMs) })])
+  } finally { clearTimeout(timer) }
+}
 

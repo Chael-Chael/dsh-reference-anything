@@ -349,6 +349,23 @@ export const zh = {
   'cloud.title': '@ 网盘文件', 'cloud.detail': '通过 OpenList 连接、管理和索引网盘。此处不会修改云端文件。', 'cloud.downloadDirectory': '网盘文件下载目录', 'cloud.downloadDirectoryDetail': '文档附件按需下载到该宿主机目录下的随机隔离子目录，并在一小时后自动清理。仅影响网盘引用。', 'cloud.downloadDirectoryPlaceholder': '留空则使用系统临时目录，也可手工输入宿主机绝对路径', 'cloud.downloadDirectorySystem': '系统临时目录', 'cloud.downloadDirectoryCustom': '自定义目录', 'cloud.chooseDirectory': '选择文件夹', 'cloud.resetDownloadDirectory': '使用系统临时目录', 'cloud.license': '托管 OpenList v4.2.2 使用 AGPL-3.0 许可。', 'cloud.source': '对应源码', 'cloud.enable': '一键启用 OpenList', 'cloud.upgrade': '升级', 'cloud.repair': '修复安装', 'cloud.rollback': '回滚', 'cloud.disconnect': '断开连接', 'cloud.endpoint': 'OpenList 地址', 'cloud.username': '用户名', 'cloud.password': '密码', 'cloud.connect': '连接外部 OpenList', 'cloud.quickLogin': '快捷登录', 'cloud.advancedConnection': '高级连接', 'cloud.quickProvider': '打开 api.oplist.org', 'cloud.quickToken': '授权结果（单字段令牌、JSON 对象或每行 key=value）', 'cloud.connectToken': '使用令牌连接', 'cloud.addDrive': '添加网盘', 'cloud.driver': '驱动', 'cloud.mountPath': '挂载路径', 'cloud.create': '创建挂载', 'cloud.ready': '可用', 'cloud.disabled': '已停用', 'cloud.error': 'Error', 'cloud.disable': '停用', 'cloud.reauth': '重新认证', 'cloud.reauthTitle': '重新认证 {name}', 'cloud.required': '请填写所有必填项。', 'cloud.reindex': '重建索引', 'cloud.reindexStarted': '索引任务已开始。', 'cloud.reindexUnsupported': '当前 OpenList 版本不支持索引重建。', 'cloud.remove': '移除', 'cloud.removeConfirm': '移除此网盘挂载？云端文件不会被删除。', 'cloud.removeDetail': '移除挂载不会删除任何云端文件。', 'cloud.showInPicker': '在 @ 网盘搜索中显示', 'cloud.showInPickerDetail': '关闭后保留挂载，但不会显示其中的文件。', 'cloud.state.install': '等待安装', 'cloud.state.downloading': '正在下载', 'cloud.state.running': '运行中', 'cloud.state.failed': '失败', 'cloud.state.upgrade': '可升级',
   'cloud.enableMount': '启用',
   'suggest.lead': '相关历史', 'suggest.aria': '相关的外部历史对话', 'suggest.insertTitle': '引用 {label}', 'suggest.dismiss': '不再推荐 {label}',
+  // First-run guide.
+  'firstRun.menuConnect': '连接 ChatGPT、Claude 等网页对话',
+  'firstRun.sourcesTitle': '选择可以引用的来源', 'firstRun.connectTitle': '连接网页对话', 'firstRun.tryTitle': '试一次',
+  'firstRun.skip': '跳过', 'firstRun.continue': '继续', 'firstRun.later': '以后再说', 'firstRun.connect': '连接',
+  'firstRun.progress': '第 {page} 步，共 {pages} 步', 'firstRun.detail': '详情',
+  'firstRun.loadingAgents': '正在查找这台电脑上的 Agent 记录…', 'firstRun.projectFiles': '项目文件', 'firstRun.saveFailed': '没有保存，请重试。',
+  'firstRun.installs': '连接时会在这台电脑上安装 OpenCLI，并请你在浏览器里添加它的扩展。',
+  'firstRun.noOpenCli': 'OpenCLI 没有装好。检查网络后重试。',
+  'firstRun.noExtension': '浏览器里还没有 OpenCLI 扩展。在商店里添加它，回到这里会自动继续。',
+  'firstRun.oldExtension': '浏览器里的 OpenCLI 扩展版本不对。更新它，再重新检查。',
+  'firstRun.noBrowser': '扩展没有响应。打开装了扩展的浏览器，再重新检查。',
+  'firstRun.setupFailed': '连接没有准备好，请重试。',
+  'firstRun.recheck': '重新检查', 'firstRun.retry': '重试', 'firstRun.signIn': '去登录',
+  'firstRun.waiting': '等待连接', 'firstRun.reading': '正在读取对话列表…', 'firstRun.connected': '已连接',
+  'firstRun.signedOut': '没有登录。在浏览器里登录后重试。', 'firstRun.failed': '没有读到对话列表。',
+  'firstRun.tryDetail': '在输入框里输入 @，选一条，它会作为引用放进草稿。', 'firstRun.openMenu': '打开 @ 菜单',
+  'firstRun.noProject': '还没有打开项目。先打开一个项目，再试一次。', 'firstRun.refused': '没能打开 @ 菜单。关闭这里，直接在输入框里输入 @。',
 } as const
 
 export const en: Record<keyof typeof zh, string> = {
@@ -458,6 +475,23 @@ export const en: Record<keyof typeof zh, string> = {
   'cloud.title': '@ Cloud drives', 'cloud.detail': 'Connect, manage, and index cloud drives through OpenList. This panel never changes cloud files.', 'cloud.downloadDirectory': 'Cloud-drive download directory', 'cloud.downloadDirectoryDetail': 'Document attachments are downloaded on demand into a random isolated child directory on the host and removed after one hour. This affects cloud-drive references only.', 'cloud.downloadDirectoryPlaceholder': 'Leave blank for the system temporary directory, or enter an absolute host path', 'cloud.downloadDirectorySystem': 'System temporary directory', 'cloud.downloadDirectoryCustom': 'Custom directory', 'cloud.chooseDirectory': 'Choose folder', 'cloud.resetDownloadDirectory': 'Use system temporary directory', 'cloud.license': 'Managed OpenList v4.2.2 is licensed under AGPL-3.0.', 'cloud.source': 'Corresponding source', 'cloud.enable': 'Enable OpenList', 'cloud.upgrade': 'Upgrade', 'cloud.repair': 'Repair install', 'cloud.rollback': 'Rollback', 'cloud.disconnect': 'Disconnect', 'cloud.endpoint': 'OpenList endpoint', 'cloud.username': 'Username', 'cloud.password': 'Password', 'cloud.connect': 'Connect external OpenList', 'cloud.quickLogin': 'Quick login', 'cloud.advancedConnection': 'Advanced connection', 'cloud.quickProvider': 'Open api.oplist.org', 'cloud.quickToken': 'Authorization result (single token, JSON object, or key=value lines)', 'cloud.connectToken': 'Connect with token', 'cloud.addDrive': 'Add drive', 'cloud.driver': 'Driver', 'cloud.mountPath': 'Mount path', 'cloud.create': 'Create mount', 'cloud.ready': 'Ready', 'cloud.disabled': 'Disabled', 'cloud.error': 'Error', 'cloud.disable': 'Disable', 'cloud.reauth': 'Reauthenticate', 'cloud.reauthTitle': 'Reauthenticate {name}', 'cloud.required': 'Complete every required field.', 'cloud.reindex': 'Reindex', 'cloud.reindexStarted': 'Indexing started.', 'cloud.reindexUnsupported': 'This OpenList version does not support reindexing.', 'cloud.remove': 'Remove', 'cloud.removeConfirm': 'Remove this cloud-drive mount? Cloud files will not be deleted.', 'cloud.removeDetail': 'Removing a mount never deletes cloud files.', 'cloud.showInPicker': 'Show in @ drive search', 'cloud.showInPickerDetail': 'Turning this off keeps the mount but hides its files from the picker.', 'cloud.state.install': 'Ready to install', 'cloud.state.downloading': 'Downloading', 'cloud.state.running': 'Running', 'cloud.state.failed': 'Failed', 'cloud.state.upgrade': 'Upgrade available',
   'cloud.enableMount': 'Enable',
   'suggest.lead': 'Related', 'suggest.aria': 'Related outside conversations', 'suggest.insertTitle': 'Reference {label}', 'suggest.dismiss': 'Stop suggesting {label}',
+  // First-run guide.
+  'firstRun.menuConnect': 'Connect ChatGPT, Claude and other web chats',
+  'firstRun.sourcesTitle': 'Choose what you can reference', 'firstRun.connectTitle': 'Connect web chats', 'firstRun.tryTitle': 'Try it',
+  'firstRun.skip': 'Skip', 'firstRun.continue': 'Continue', 'firstRun.later': 'Not now', 'firstRun.connect': 'Connect',
+  'firstRun.progress': 'Step {page} of {pages}', 'firstRun.detail': 'Details',
+  'firstRun.loadingAgents': 'Looking for Agent records on this computer…', 'firstRun.projectFiles': 'Project files', 'firstRun.saveFailed': 'Not saved. Try again.',
+  'firstRun.installs': 'Connecting installs OpenCLI on this computer and asks you to add its browser extension.',
+  'firstRun.noOpenCli': 'OpenCLI could not be installed. Check your network, then retry.',
+  'firstRun.noExtension': 'Your browser does not have the OpenCLI extension yet. Add it in the store; this continues when you come back.',
+  'firstRun.oldExtension': 'The OpenCLI extension in your browser is the wrong version. Update it, then check again.',
+  'firstRun.noBrowser': 'The extension is not responding. Open the browser that has it, then check again.',
+  'firstRun.setupFailed': 'The connection is not ready. Try again.',
+  'firstRun.recheck': 'Check again', 'firstRun.retry': 'Retry', 'firstRun.signIn': 'Sign in',
+  'firstRun.waiting': 'Waiting', 'firstRun.reading': 'Reading the chat list…', 'firstRun.connected': 'Connected',
+  'firstRun.signedOut': 'Not signed in. Sign in with your browser, then retry.', 'firstRun.failed': 'The chat list could not be read.',
+  'firstRun.tryDetail': 'Type @ in the composer and pick a row. It goes into your draft as a reference.', 'firstRun.openMenu': 'Open the @ menu',
+  'firstRun.noProject': 'No project is open. Open one, then try again.', 'firstRun.refused': 'The @ menu could not be opened. Close this and type @ in the composer.',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {

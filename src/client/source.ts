@@ -128,6 +128,10 @@ export interface ConversationSourceActions {
   health?(): Health | undefined
   healthCheck?(): { pending: boolean; error?: string }
   sync(): Promise<void> | void
+  /** Why a sync cannot work yet: nothing is connected, or a missing part. Undefined when it can run. */
+  missing?(): 'platform' | 'setup' | undefined
+  /** Open the connection steps. */
+  connect?(): void
   status(): SyncStatus | undefined
   lastSyncedAt(): string | undefined
   lastSourceResult(): { success: number; total: number } | undefined
@@ -215,7 +219,7 @@ type CandidateValue =
   | { kind: 'command'; name: string }
   | { kind: 'skill'; name: string }
   | { kind: 'plugin'; name: string; directory?: string }
-  | { kind: 'action'; action: 'sync' | 'expand' | 'collapse'; query?: string }
+  | { kind: 'action'; action: 'sync' | 'connect' | 'expand' | 'collapse'; query?: string }
 
 function encodeCandidate(value: CandidateValue): string { return JSON.stringify(value) }
 function decodeCandidate(value: string | undefined): CandidateValue | undefined {
@@ -276,6 +280,7 @@ export function createConversationSource(
         if (actions?.status()?.status !== 'running') void actions?.sync()
         return 'handled'
       }
+      if (value?.kind === 'action' && value.action === 'connect') { actions?.connect?.(); return 'handled' }
       if (value?.kind !== 'conversation') return undefined
       const reference = value.reference
       return {
@@ -299,6 +304,13 @@ export function createConversationSource(
 }
 
 function syncMenuCandidate(actions: ConversationSourceActions, t: T): InputTriggerCandidate {
+  const missing = actions.connect && actions.status()?.status !== 'running' ? actions.missing?.() : undefined
+  if (missing) return {
+    name: t('firstRun.menuConnect'),
+    description: missing === 'platform' ? undefined : healthAttention(actions.health?.(), t).join(' · '),
+    icon: candidateIcon(PICKER_ICON_MARKER.refresh),
+    value: encodeCandidate({ kind: 'action', action: 'connect' }),
+  }
   const presentation = syncMenuPresentation(actions.status(), actions.lastSyncedAt(), actions.lastSourceResult(), t)
   const health = actions.health?.()
   const check = actions.healthCheck?.()
@@ -772,6 +784,8 @@ export function createCloudDriveSource(
   search: (query: string, signal: AbortSignal, limit: number) => Promise<readonly DriveCandidate[]>,
   t: T = fallback,
   options: PickerSourceOptions = { ...DEFAULT_SOURCE_OPTIONS, order: 35 },
+  /** Whether any drive is connected and switched on; without one there is nothing to search. */
+  connected: () => boolean = () => true,
 ): RefreshablePickerSource {
   const source: InputTriggerSource = {
     trigger: '@', name: DRIVE_SOURCE, order: options.order,
@@ -783,7 +797,7 @@ export function createCloudDriveSource(
       // is our folder navigation syntax, needed when its path contains spaces.
       if (quoted === true && scoped === query.trim()) return []
       const rows = await search(scoped, signal, options.maxCandidates)
-      if (rows.length === 0 && scoped === '') return [{
+      if (rows.length === 0 && scoped === '') return !connected() ? [] : [{
         name: t('drive.searchAction'),
         description: t('drive.searchActionDetail'),
         icon: candidateIcon(DRIVE_ICON_MARKER),
@@ -1015,6 +1029,7 @@ export function withDisplayPolicy(
   const expandedStates = new Map<SessionId, { query: string; visibleCount: number }>()
   const caches = new Map<SessionId, CachedSourceCandidates>()
   const refreshing = new Set<SessionId>()
+  const rowLimit = (query: string): number => pickerRows(options.limit, query.trim() !== '')
   const present = (cache: CachedSourceCandidates): InputTriggerCandidate[] => {
     const { normal, pinned } = cache
     const limit = rowLimit(cache.request.query)
@@ -1030,7 +1045,6 @@ export function withDisplayPolicy(
         name: t('menu.showMore', { count: Math.min(DISPLAY_EXPANSION_STEP, remaining) }), description: t('menu.showMoreDetail'),
         value: encodeCandidate({ kind: 'action', action: 'expand', query: cache.request.query }),
       })
-  const rowLimit = (query: string): number => pickerRows(options.limit, query.trim() !== '')
     }
     if (visibleCount > limit) {
       actions.push({
@@ -1154,7 +1168,7 @@ export function withDisplayPolicy(
 
 function isSyncAction(candidate: InputTriggerCandidate): boolean {
   const value = decodeCandidate(candidate.value)
-  return value?.kind === 'agent-warning' || (value?.kind === 'action' && value.action === 'sync')
+  return value?.kind === 'agent-warning' || (value?.kind === 'action' && (value.action === 'sync' || value.action === 'connect'))
 }
 
 function escapeLabel(value: string): string { return value.replace(/[\\\]]/gu, match => `\\${match}`) }
