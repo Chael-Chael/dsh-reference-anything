@@ -1,0 +1,87 @@
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { readLocalConversation } from '../src/local-conversation-reader.ts'
+
+const dirs: string[] = []
+afterEach(async () => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }) })
+
+const sessionRow = (sql: string, id: string, parent: string | null = null) => ({ $id: id, ...(sql.includes('$parent') ? { $parent: parent } : {}) })
+const text = (id: number) => JSON.stringify([{ type: 'text', text: `hello-${id}`, data: { text: `hello-${id}` } }])
+/** One user message per session; `s1` is a child of `s0` where the format reads child sessions. */
+const databases: Record<string, { format: string; schema: string; session: string; message: string[]; row(id: number): string }> = {
+  opencode: { format: 'opencode',
+    schema: 'CREATE TABLE session (id TEXT, title TEXT, directory TEXT, time_created INTEGER, model TEXT, parent_id TEXT); CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT); CREATE TABLE part (id TEXT, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT)',
+    session: "INSERT INTO session VALUES ($id, 'Title', '/work', 1, '{}', $parent)",
+    message: [`INSERT INTO message VALUES ($id, $id, 1, '{"role":"user"}')`, 'INSERT INTO part VALUES ($id, $id, $id, 1, $data)'],
+    row: id => JSON.stringify({ type: 'text', text: `hello-${id}` }) },
+  'opencode session_v2': { format: 'opencode',
+    schema: 'CREATE TABLE session_v2 (id TEXT, title TEXT, directory TEXT, time_created INTEGER, model TEXT, parent_id TEXT); CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)',
+    session: "INSERT INTO session_v2 VALUES ($id, 'Title', '/work', 1, '{}', $parent)",
+    message: ["INSERT INTO session_message VALUES ($id, $id, 'user', 1, 1, $data)"],
+    row: id => JSON.stringify({ text: `hello-${id}` }) },
+  goose: { format: 'goose',
+    schema: 'CREATE TABLE sessions (id TEXT, name TEXT, session_type TEXT, working_dir TEXT, updated_at TEXT); CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content_json TEXT)',
+    session: "INSERT INTO sessions VALUES ($id, 'Title', 'user', '/work', '2026-01-01')",
+    message: ["INSERT INTO messages VALUES (NULL, $id, 'user', $data)"], row: text },
+  crush: { format: 'crush',
+    schema: 'CREATE TABLE sessions (id TEXT, parent_session_id TEXT, title TEXT, updated_at INTEGER, created_at INTEGER, summary_message_id TEXT, prompt_tokens INTEGER); CREATE TABLE messages (id TEXT, session_id TEXT, role TEXT, parts TEXT, created_at INTEGER, is_summary_message INTEGER, finished_at INTEGER); CREATE TABLE read_files (path TEXT)',
+    session: "INSERT INTO sessions VALUES ($id, NULL, 'Title', 1700000000, 1700000000, NULL, 1)",
+    message: ["INSERT INTO messages VALUES ($id, $id, 'user', $data, 1700000000, 0, 1700000000)"], row: text },
+  hermes: { format: 'hermes',
+    schema: 'CREATE TABLE sessions (id TEXT, title TEXT, parent_session_id TEXT); CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp INTEGER)',
+    session: "INSERT INTO sessions VALUES ($id, 'Title', $parent)",
+    message: ["INSERT INTO messages VALUES (NULL, $id, 'user', $data, 1700000000)"], row: text },
+}
+
+async function create(kind: string, sessions: number, broken = -1): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'ref-db-session-')); dirs.push(dir)
+  const { schema, session, message, row } = databases[kind]!, path = join(dir, 'history.db')
+  const db = new DatabaseSync(path)
+  try {
+    db.exec(schema)
+    const add = db.prepare(session), body = message.map(sql => db.prepare(sql))
+    for (let id = 0; id < sessions; id++) {
+      add.run(sessionRow(session, `s${id}`, id === 1 ? 's0' : null))
+      for (const [index, insert] of body.entries()) insert.run(index === body.length - 1 ? { $id: `s${id}`, $data: id === broken ? '{broken' : row(id) } : { $id: `s${id}` })
+    }
+  } finally { db.close() }
+  return path
+}
+const read = (kind: string, path: string, sessionId: string, revision?: string) =>
+  readLocalConversation({ format: databases[kind]!.format, path, sessionId, limit: 20, detail: 'full', structured: true, ...(revision ? { revision } : {}) }) as Promise<{ revision: string }>
+
+it.each(Object.keys(databases))('reads one %s session without parsing the others', async kind => {
+  const parses = async (sessions: number) => {
+    const path = await create(kind, sessions), parse = vi.spyOn(JSON, 'parse')
+    const page = JSON.stringify(await read(kind, path, 's1'))
+    const calls = parse.mock.calls.length
+    parse.mockRestore()
+    expect(page).toContain('hello-1'); expect(page).not.toContain('hello-0')
+    return calls
+  }
+  expect(await parses(40)).toBe(await parses(2))
+})
+
+it.each(['opencode', 'opencode session_v2'])('a malformed row fails only its own %s session', async kind => {
+  const path = await create(kind, 4, 2)
+  expect(JSON.stringify(await read(kind, path, 's3'))).toContain('hello-3')
+  await expect(read(kind, path, 's2')).rejects.toThrow(SyntaxError)
+})
+
+it.each(Object.keys(databases))('keeps missing, locked and changed %s databases failing', async kind => {
+  const path = await create(kind, 3), first = await read(kind, path, 's2')
+  await expect(read(kind, path, 'missing')).rejects.toThrow('Conversation could not be read')
+  const other = new DatabaseSync(path)
+  try {
+    other.exec('BEGIN EXCLUSIVE')
+    await expect(read(kind, path, 's2')).rejects.toThrow()
+    other.exec('ROLLBACK')
+    expect((await read(kind, path, 's2', first.revision)).revision).toBe(first.revision)
+    const { session } = databases[kind]!
+    other.prepare(session).run(sessionRow(session, 'later'))
+  } finally { other.close() }
+  await expect(read(kind, path, 's2', first.revision)).rejects.toThrow('Conversation changed')
+})
