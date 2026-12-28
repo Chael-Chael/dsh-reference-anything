@@ -422,7 +422,7 @@ The `reference_anything` storage domain contains:
 
 Remote records are marked `remoteMissing` only after a full remote pagination pass succeeds. The sync history range defaults to unlimited; once a day count is set, web chats last updated before that range are deleted locally and skipped by later syncs. DOM fallback is used only after an API request fails, and fallback data is always marked `partial=true`.
 
-In `metadata-only` mode, the current browser account is checked inside the same detail operation that reads a referenced body; reads are rejected when it does not match the account scope cached by sync. Conversation management includes bulk actions for records marked `remoteMissing` and for local chats owned by non-current accounts of providers whose current account is known.
+In `metadata-only` mode, the current browser account is checked inside the same detail operation that reads a referenced body; reads are rejected when it does not match the account scope cached by sync. Conversation management includes bulk actions for records marked `remoteMissing` and for local chats owned by non-current accounts of providers whose current account is known. The first deletes only records confirmed by a complete listing of their account; it keeps the others and asks for a full resync first.
 
 ## 🙏 Acknowledgements
 

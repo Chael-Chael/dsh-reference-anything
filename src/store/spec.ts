@@ -92,6 +92,12 @@ export const syncStateRecordSchema = z.object({
   consecutiveFailures: z.number().int().nonnegative().default(0),
   /** ISO instant before which auto-sync leaves this provider alone. Manual syncs ignore it. */
   nextEligibleAt: z.string().default(''),
+  /**
+   * When a complete listing last vouched for this account's `remoteMissing` marks.
+   * Absent in records of versions that also marked chats after an incomplete one,
+   * so those marks must not delete anything.
+   */
+  marksVerifiedAt: z.string().optional(),
 })
 export type SyncStateRecord = z.infer<typeof syncStateRecordSchema>
 
