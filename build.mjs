@@ -43,10 +43,10 @@ const clientExternals = [
 const tsc = resolve('node_modules/typescript/bin/tsc')
 execFileSync(process.execPath, [tsc, '-p', 'tsconfig.build.json'], { stdio: 'inherit' })
 
-const clientOutputDirectory = resolve(outputDirectory, 'client')
-for (const name of readdirSync(clientOutputDirectory)) {
-  if (name !== 'index.d.ts') rmSync(resolve(clientOutputDirectory, name), { force: true })
-}
+// lib/ was emptied above, so this never passes on files from an earlier build.
+const { checkExports, pruneClientModules } = await import('./scripts/shipped-modules.mjs')
+pruneClientModules(resolve('.'))
+checkExports(resolve('.'), { notBuiltYet: ['lib/client.js'] })
 
 const { metafile } = await build({
   metafile: true,

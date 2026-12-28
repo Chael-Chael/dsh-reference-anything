@@ -18,8 +18,9 @@
  *
  * @module dsh-reference-anything/sdk
  */
-import type {} from './index.ts'
-import type {} from './client/source-registry.ts'
+// Bring `ctx.references` and `ctx.referenceSources`. tsc drops `import type {}` from sdk.d.ts.
+export type {} from './index.ts'
+export type {} from './client/source-registry.ts'
 import { encodeReferenceUri } from './uri-codec.ts'
 
 export type {
