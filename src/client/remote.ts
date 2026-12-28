@@ -54,7 +54,7 @@ export interface ProviderStats {
 export interface SyncStatus {
   jobId: string; status: 'running' | 'complete' | 'partial' | 'cancelled' | 'failed'; providers: ChatProvider[]
   provider?: ChatProvider; completed: number; total: number
-  providerProgress: Array<{ provider: ChatProvider; phase: 'listing' | 'syncing' | 'complete' | 'failed' | 'cancelled'; completed: number; total: number; error?: string }>
+  providerProgress: Array<{ provider: ChatProvider; phase: 'listing' | 'syncing' | 'complete' | 'partial' | 'failed' | 'cancelled'; completed: number; total: number; error?: string }>
   error?: string
 }
 

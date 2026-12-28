@@ -35,7 +35,8 @@ export const historyScript = String.raw`async function (args) {
       if (response.status === 429) return JSON.stringify({ ok: false, code: 'RATE_LIMIT' })
       if (!response.ok) throw new Error('history HTTP ' + response.status)
       const data = await response.json()
-      const items = data.items || data.conversations || []
+      const items = data.items || data.conversations
+      if (!Array.isArray(items)) throw new Error('invalid history response')
       const pageStart = rows.length
       for (const item of items) rows.push({
         provider: 'chatgpt', accountScope: '', id: String(item.id), title: item.title || 'Untitled Conversation',
@@ -50,7 +51,7 @@ export const historyScript = String.raw`async function (args) {
     return JSON.stringify({ ok: false, message: 'pagination exceeded 200 pages' })
   } catch (error) {
     const rows = fallback()
-    return JSON.stringify({ ok: rows.length > 0, rows, message: rows.length ? '' : String(error && error.message || error) })
+    return JSON.stringify({ ok: rows.length > 0, partial: true, rows, message: rows.length ? '' : String(error && error.message || error) })
   }
 }`
 

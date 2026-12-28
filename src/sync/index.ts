@@ -7,14 +7,15 @@ import { OpenCliError, OpenCliRunner } from '../opencli.ts'
 export type SyncMode = 'incremental' | 'full'
 export interface ProviderSyncProgress {
   provider: ChatProvider
-  phase: 'listing' | 'syncing' | 'complete' | 'failed' | 'cancelled'
+  /** `partial` means the provider answered but its listing was not whole. */
+  phase: 'listing' | 'syncing' | 'complete' | 'partial' | 'failed' | 'cancelled'
   completed: number
   total: number
   error?: string
 }
 export interface SyncJobStatus {
   jobId: string
-  /** `partial` means at least one provider succeeded and at least one did not. */
+  /** `partial` means some provider succeeded, but one failed or returned an incomplete listing. */
   status: 'running' | 'complete' | 'partial' | 'cancelled' | 'failed'
   providers: readonly ChatProvider[]
   provider?: ChatProvider
@@ -51,6 +52,9 @@ interface SyncJob extends SyncJobStatus {
   active: boolean
   completedAt?: number
 }
+
+/** Shown to the user, and read back from the sync state to refuse an incremental watermark. */
+const INCOMPLETE_LISTING = 'Conversation list incomplete, nothing was marked missing: '
 
 /** How long a finished job stays visible to {@link ConversationSyncManager.status} before it is swept. */
 const PRUNE_JOB_AFTER_MS = 10 * 60_000
@@ -164,8 +168,12 @@ export class ConversationSyncManager {
         if (job.controller.signal.aborted) break
         const started = Date.now()
         try {
-          await this.syncProvider(job, provider, mode, options)
+          const incomplete = await this.syncProvider(job, provider, mode, options)
           succeeded++
+          if (incomplete) {
+            failures.set(provider, incomplete)
+            this.logger?.warn(`reference sync: ${provider}: ${incomplete}`)
+          }
           this.logger?.info(`reference sync: ${provider} finished in ${String(Date.now() - started)}ms`)
         } catch (error) {
           // One provider must not decide the fate of the others: a single
@@ -214,15 +222,17 @@ export class ConversationSyncManager {
     }
   }
 
+  /** @returns why the listing was incomplete, or `''` when the pass can be trusted. */
   private async syncProvider(
     job: SyncJob, provider: ChatProvider, mode: SyncMode, options: SyncStartOptions,
-  ): Promise<void> {
+  ): Promise<string> {
     const runner = this.runnerFactory()
     const signal = job.controller.signal
     let accountScope = ''
     let progress: ProgressWriter | undefined
     try {
-      if (!runner.hasToken?.(provider) && (await runner.health(signal)).extensionCompatible === false) {
+      const health = runner.hasToken?.(provider) ? undefined : await runner.health(signal)
+      if (health?.extensionCompatible === false) {
         throw new OpenCliError('Browser extension is incompatible with OpenCLI; update the extension or plugin, then recheck setup', 'OPENCLI_CONFIGURATION')
       }
       signal.throwIfAborted()
@@ -230,6 +240,7 @@ export class ConversationSyncManager {
       let rows: ProviderConversationRow[]
       let since = ''
       let listingComplete = true
+      let partial = false
       if (typeof runner.syncIndex === 'function') {
         // The first pass has no account scope yet, so use the newest known
         // scope for this provider only as a listing hint. The adapter returns
@@ -241,6 +252,7 @@ export class ConversationSyncManager {
         rows = index.rows
         since = index.sinceApplied
         listingComplete = index.listingComplete !== false
+        partial = index.partial === true
       } else {
         // Compatibility for injected runners and adapters predating
         // `sync-index`; production OpenCliRunner always takes the branch above.
@@ -261,6 +273,14 @@ export class ConversationSyncManager {
         rows = rows.filter(row => { const updatedAt = Date.parse(row.updatedAt); return Number.isNaN(updatedAt) || updatedAt >= cutoff })
       }
       const seen = new Set(listedRows.map(row => row.id))
+      // Every provider passes here. An adapter that lost the provider's API
+      // falls back to the page's sidebar and marks the result partial; it says
+      // nothing about the chats it does not mention. Older adapters could drop
+      // that mark, and a changed API can parse to an empty list.
+      const incomplete = partial || listedRows.some(row => row.partial)
+        || (listingComplete && since === '' && listedRows.length === 0 && this.hasListedChats(provider, accountScope))
+        ? `${INCOMPLETE_LISTING}the provider did not return every chat; sync again`
+        : health?.adapterCompatible === false ? `${INCOMPLETE_LISTING}the conversation adapter is out of date; repair it in settings` : ''
       job.total += rows.length
       const providerProgress = this.providerProgress(job, provider)
       providerProgress.phase = 'syncing'
@@ -300,14 +320,17 @@ export class ConversationSyncManager {
       // Retiring rows the provider no longer lists needs the complete set of
       // its ids. An incremental listing does not have one, and neither does a
       // pass that could not read every conversation.
-      const enumerated = listingComplete && since === '' && failures.length === 0
+      const enumerated = !incomplete && listingComplete && since === '' && failures.length === 0
       if (enumerated) await this.store.markRemoteMissing(provider, accountScope, seen)
       await progress.save('idle', {
         cursor: listedRows.at(-1)?.cursor ?? '',
         complete: enumerated,
-        ...(failures.length > 0 ? { error: `${String(failures.length)} conversations failed; ${summarize(failures)}` } : {}),
+        ...(incomplete || failures.length > 0 ? { error: [incomplete, failures.length > 0
+          ? `${String(failures.length)} conversations failed; ${summarize(failures)}` : ''].filter(Boolean).join('; ') } : {}),
       })
-      providerProgress.phase = 'complete'
+      providerProgress.phase = incomplete ? 'partial' : 'complete'
+      if (incomplete) providerProgress.error = incomplete
+      return incomplete
     } catch (error) {
       const cancelled = signal.aborted
       const providerProgress = this.providerProgress(job, provider)
@@ -351,6 +374,8 @@ export class ConversationSyncManager {
     // A conversation with no row yet has no watermark to corrupt, and
     // `commitRevision` needs the row to exist.
     if (!known) await this.store.putConversation(row, accountScope)
+    // Being listed is the proof that it exists; its transcript may still fail to load.
+    else if (known.remoteMissing) await this.store.conversations.put(key, { ...known, remoteMissing: false })
     const detail = await retry(() => runner.detail(provider, row.id, signal, accountScope), signal)
     await this.store.commitRevision(key, detail, row)
   }
@@ -366,9 +391,19 @@ export class ConversationSyncManager {
     const lastComplete = Date.parse(state?.lastCompleteScanAt ?? '')
     const lastSync = Date.parse(state?.lastSyncAt ?? '')
     if (Number.isNaN(lastComplete) || Number.isNaN(lastSync)) return historySince
+    // The last pass did not see everything up to its own timestamp.
+    if (state?.error.startsWith(INCOMPLETE_LISTING)) return historySince
     if (Date.now() - lastComplete >= FULL_SCAN_INTERVAL_MS) return historySince
     const incrementalSince = new Date(lastSync - LISTING_OVERLAP_MS).toISOString()
     return historySince > incrementalSince ? historySince : incrementalSince
+  }
+
+  /** Whether the mirror holds chats of this account that no scan has found missing. */
+  private hasListedChats(provider: ChatProvider, accountScope: string): boolean {
+    for (const [, row] of this.store.conversations.entries()) {
+      if (row.provider === provider && row.accountScope === accountScope && !row.remoteMissing) return true
+    }
+    return false
   }
 
   private historySince(): string {

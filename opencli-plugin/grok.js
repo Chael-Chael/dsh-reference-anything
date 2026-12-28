@@ -15,6 +15,8 @@ const historyScript = String.raw`async function (args) {
       if (!response.ok) throw new Error('history HTTP ' + response.status)
       const payload = await response.json()
       const arrays = Object.values(payload || {}).filter(Array.isArray)
+      // An empty page may omit its list; any other reply without one is not a listing.
+      if (!arrays.length && (!payload || Object.keys(payload).some(key => key !== 'nextPageToken'))) throw new Error('invalid history response')
       const pageStart = rows.length
       for (const record of arrays.flat()) {
         if (!record || typeof record !== 'object') continue
@@ -33,6 +35,7 @@ const historyScript = String.raw`async function (args) {
       if (!next) break
       if (stopEarly(rows.slice(pageStart))) break
       if (next === token) throw new Error('repeated Grok cursor')
+      if (page === 199) throw new Error('incomplete history pagination')
       token = next
     }
     return JSON.stringify({ ok: true, rows })
@@ -46,7 +49,7 @@ const historyScript = String.raw`async function (args) {
         title: (link.textContent || '').trim() || 'Untitled Grok chat', url: link.href,
         createdAt: '', updatedAt: '', messageCount: 0, cursor: '', partial: true })
     }
-    return JSON.stringify({ ok: rows.length > 0, rows, message: String(error && error.message || error) })
+    return JSON.stringify({ ok: rows.length > 0, partial: true, rows, message: String(error && error.message || error) })
   }
 }`
 

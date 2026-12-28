@@ -60,7 +60,7 @@ export const historyScript = String.raw`async function (args) {
   } catch (error) {
     if (typeof document === 'undefined') return JSON.stringify({ ok: false })
     const links = Array.from(document.querySelectorAll('a[href*="/a/chat/s/"]'))
-    const seen = new Set()
+    const seen = new Set(rows.map(row => row.id))
     for (const link of links) {
       const match = link.href.match(/\/a\/chat\/s\/([^/?#]+)/)
       if (!match || seen.has(match[1])) continue
@@ -69,7 +69,7 @@ export const historyScript = String.raw`async function (args) {
         title: (link.textContent || '').trim() || 'Untitled DeepSeek chat', url: link.href,
         createdAt: '', updatedAt: '', messageCount: 0, cursor: '', partial: true })
     }
-    return JSON.stringify({ ok: rows.length > 0, rows, message: String(error && error.message || error) })
+    return JSON.stringify({ ok: rows.length > 0, partial: true, rows, message: String(error && error.message || error) })
   }
 }`
 
