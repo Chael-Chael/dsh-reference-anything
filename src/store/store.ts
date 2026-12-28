@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { ReferenceAnythingError } from '../errors.ts'
 import { compareMatches, scoreTitle, snippet, type TitleMatch } from '../search.ts'
@@ -8,6 +9,7 @@ import type {
   StoredAttachment, StoredTurn, SyncStateRecord, TurnChunkRecord,
 } from './spec.ts'
 import type { referenceAnythingDomainSpec } from './spec.ts'
+import { defaultSettingsRecord, settingsRecordSchema } from '../wire.ts'
 
 export const TURNS_PER_CHUNK = 50
 
@@ -96,6 +98,25 @@ export interface ConversationMatch {
   readonly snippet?: string
 }
 
+/**
+ * Settings that may be left out while they equal the default. The rest is always
+ * written: older versions require it or default it differently, or a changed
+ * default would switch a platform on or delete chats.
+ */
+const OMITTED_WHEN_DEFAULT = ['enabledAgents', 'cloudDriveDownloadDirectory', 'autoSync', 'syncOnStartup', 'autoSyncMinutes', 'includeThinking', 'inputRenderMode'] as const
+
+const AGENTS_NEWER_THAN_0_5_2: ReadonlySet<string> = new Set(['codebuddy', 'codearts', 'opencowork'])
+
+function storedSettings(settings: SettingsRecord): SettingsRecord {
+  const stored: Partial<SettingsRecord> = { ...settings }
+  const defaults = defaultSettingsRecord()
+  for (const key of OMITTED_WHEN_DEFAULT) if (isDeepStrictEqual(stored[key], defaults[key])) delete stored[key]
+  // The local-agent source owns this list now; the copy here serves 0.5.2, which
+  // would reject the whole store over an Agent it does not know.
+  if (stored.enabledAgents) stored.enabledAgents = stored.enabledAgents.filter(agent => !AGENTS_NEWER_THAN_0_5_2.has(agent))
+  return stored as SettingsRecord
+}
+
 type RefDomain = Domain<typeof referenceAnythingDomainSpec>
 
 export class ConversationStore {
@@ -118,8 +139,14 @@ export class ConversationStore {
     this.observedAccountScopes.set(provider, accountScope)
   }
 
-  get settings(): SettingsRecord { return this.domain.global.get() }
-  setSettings(settings: SettingsRecord): Promise<void> { return this.domain.global.set(settings) }
+  private settingsCache?: { stored: unknown; settings: SettingsRecord }
+  /** Complete settings; values the stored record leaves out are the current defaults. */
+  get settings(): SettingsRecord {
+    const stored = this.domain.global.get()
+    if (this.settingsCache?.stored !== stored) this.settingsCache = { stored, settings: settingsRecordSchema.parse(stored) }
+    return this.settingsCache!.settings
+  }
+  setSettings(settings: SettingsRecord): Promise<void> { return this.domain.global.set(storedSettings(settings)) }
 
   /** Remove every persisted transcript while retaining the title directory. */
   async clearMirrorContent(): Promise<void> {

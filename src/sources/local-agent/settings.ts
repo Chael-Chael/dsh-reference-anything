@@ -6,7 +6,12 @@ export const LOCAL_AGENT_SETTINGS_ID = 'local-agent'
 
 export const localAgentSettingsSchema = z.object({
   /** Agents whose conversations may be listed and read; also the read gate. */
-  enabledAgents: z.array(localAgentSchema).default([...DEFAULT_ENABLED_AGENTS]),
+  enabledAgents: z.preprocess(
+    // A newer version may have stored an Agent this one does not know. Failing the
+    // whole record would bring back the defaults and switch every Agent on again.
+    value => Array.isArray(value) ? value.filter(kind => localAgentSchema.safeParse(kind).success) : value,
+    z.array(localAgentSchema).default([...DEFAULT_ENABLED_AGENTS]),
+  ),
   /** One optional additional transcript root per agent. */
   agentDirectories: z.partialRecord(localAgentSchema, z.string().max(4096)).default({}),
   showImport: z.boolean().default(true),

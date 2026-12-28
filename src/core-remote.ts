@@ -6,7 +6,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 import { ReferenceAnythingRemote, createPackageUpdates } from './host.ts'
-import { MENU_SETTINGS_ID, defaultMenuSettings, menuSettingsFromLegacy, menuSettingsSchema } from './menu-settings.ts'
+import { MENU_ORDER_PATHS, MENU_SETTINGS_ID, defaultMenuSettings, formerMenuSettings, menuSettingsFromLegacy, menuSettingsSchema } from './menu-settings.ts'
 import { ONBOARDING_SETTINGS_ID, onboardingSchema } from './onboarding.ts'
 import { mountRemote } from './remote-mount.ts'
 import type { SourceSettingsDefinition, SourceSettingsHandle } from './settings.ts'
@@ -23,7 +23,9 @@ export interface CoreRemoteOwner {
  */
 export function mountCoreRemote(ctx: Context, owner: CoreRemoteOwner): void {
   // Defined for the core's whole life, not per Typert session: one definition per id.
-  const menu = owner.defineSettings(MENU_SETTINGS_ID, { schema: menuSettingsSchema, defaults: defaultMenuSettings(), fromLegacy: menuSettingsFromLegacy })
+  const menu = owner.defineSettings(MENU_SETTINGS_ID, {
+    schema: menuSettingsSchema, defaults: defaultMenuSettings(), formerDefaults: [formerMenuSettings()], together: MENU_ORDER_PATHS, fromLegacy: menuSettingsFromLegacy,
+  })
   const onboarding = owner.defineSettings(ONBOARDING_SETTINGS_ID, { schema: onboardingSchema, defaults: { guide: 'none' as const } })
   const packageUpdates = createPackageUpdates(ctx)
   mountRemote(ctx, scope => new ReferenceAnythingRemote(scope, { menu, onboarding }, packageUpdates), CORE_TYPERT_MANIFEST)

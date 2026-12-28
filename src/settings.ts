@@ -9,13 +9,23 @@
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
+import { applySettingsChanges, settingsChanges, settingsChangeSchema } from './settings-diff.ts'
 
 /** Stored under `settings` but not a choice about how anything behaves. */
 const BOOKKEEPING: ReadonlySet<string> = new Set(['onboarding'])
 
 /** How a stored value came to be; only a user save is final. */
 const originSchema = z.enum(['legacy', 'user'])
-const storedSettingsSchema = z.object({ origin: originSchema, value: z.unknown() })
+const storedSettingsSchema = z.object({
+  origin: originSchema,
+  /** The complete settings: all an older version reads, so going back to one keeps them. */
+  value: z.unknown(),
+  /**
+   * What the user changed; everything else follows the current defaults.
+   * Absent in rows written by an older version, which saved every value as chosen.
+   */
+  changed: z.array(settingsChangeSchema).optional(),
+})
 type StoredSettings = z.infer<typeof storedSettingsSchema>
 const legacySnapshotSchema = z.object({ value: z.record(z.string(), z.unknown()) })
 
@@ -38,6 +48,14 @@ export interface SourceSettingsDefinition<T> {
   readonly schema: z.ZodType<T>
   /** Used until the user saves, and wherever a stored value no longer parses. */
   readonly defaults: T
+  /**
+   * Defaults of earlier versions. An older version saved complete records, so a
+   * stored value equal to one of these counts as never changed. Leave a former
+   * default out where a wrong guess would switch something on or off.
+   */
+  readonly formerDefaults?: readonly T[]
+  /** Paths kept as one: changing any of them (a menu order) stores them all. */
+  readonly together?: readonly (readonly string[])[]
   /**
    * Map the pre-split settings object to this source's settings.
    * @returns undefined when nothing in the old object applies.
@@ -108,7 +126,8 @@ export class SourceSettingsRegistry {
       update: value => this.serial(async () => {
         let parsed = definition.schema.parse(value)
         if (definition.prepare) parsed = definition.schema.parse(await definition.prepare(parsed, entry.value as T))
-        await this.domain?.table('settings').put(id, { origin: 'user', value: parsed })
+        if (isDeepStrictEqual(parsed, entry.value)) return parsed
+        await this.domain?.table('settings').put(id, { origin: 'user', value: parsed, changed: settingsChanges(parsed, [definition.defaults], definition.together) })
         this.publish(entry, parsed)
         return parsed
       }),
@@ -147,8 +166,7 @@ export class SourceSettingsRegistry {
   private async load(id: string, entry: Entry): Promise<void> {
     const stored = this.domain?.table('settings').get(id)
     if (stored?.origin === 'user') {
-      const parsed = entry.definition.schema.safeParse(stored.value)
-      this.publish(entry, parsed.success ? parsed.data : entry.definition.defaults)
+      this.publish(entry, this.resolve(entry, stored) ?? entry.definition.defaults)
       return
     }
     const migrated = this.legacy === undefined ? undefined : entry.definition.fromLegacy?.(this.legacy)
@@ -156,15 +174,28 @@ export class SourceSettingsRegistry {
       const parsed = entry.definition.schema.safeParse(migrated)
       if (parsed.success) {
         if (stored === undefined) await this.domain?.table('settings').put(id, { origin: 'legacy', value: parsed.data })
-        this.publish(entry, parsed.data)
+        this.publish(entry, this.resolve(entry, { value: parsed.data }))
         return
       }
     }
     if (stored !== undefined) {
-      const parsed = entry.definition.schema.safeParse(stored.value)
-      if (parsed.success) { this.publish(entry, parsed.data); return }
+      const value = this.resolve(entry, stored)
+      if (value !== undefined) { this.publish(entry, value); return }
     }
     this.publish(entry, entry.definition.defaults)
+  }
+
+  /**
+   * Current defaults with the user's changes on top.
+   * @returns undefined when nothing stored parses any more.
+   */
+  private resolve(entry: Entry, stored: Pick<StoredSettings, 'value' | 'changed'>): unknown {
+    const { schema, defaults, formerDefaults = [], together } = entry.definition
+    const whole = schema.safeParse(stored.value)
+    const changed = stored.changed
+      ?? (whole.success ? settingsChanges(whole.data, [defaults, ...formerDefaults], together) : undefined)
+    const merged = changed && schema.safeParse(applySettingsChanges(defaults, changed))
+    return merged?.success ? merged.data : whole.success ? whole.data : undefined
   }
 
   private publish(entry: Entry, value: unknown): void {
