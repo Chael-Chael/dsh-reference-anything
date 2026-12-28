@@ -1,5 +1,5 @@
 import { readLocalConversation } from '../src/local-conversation-reader.ts'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 vi.mock('../src/local-conversation-reader.ts', async importOriginal => ({ ...await importOriginal<object>(), readLocalConversation: vi.fn() }))
@@ -9,6 +9,7 @@ import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { chatImportReference, chatImportTarget, readChatImport } from '../src/chat-import-reader.ts'
 import { ALL_LOCAL_AGENTS } from '../src/wire.ts'
 import { scanFormat } from '../src/chat-import-discovery.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 const image = { attachmentId: 'sha256:' + 'a'.repeat(64), mediaType: 'image/png', bytes: 8, width: 1, height: 1 } as const
 const target = { format: 'antigravity', path: '/history/session.jsonl', sessionId: 's' }
@@ -97,7 +98,7 @@ it('offers all scanned formats as readable references even when quick import is 
  const out=await service.read({source:'local-agent',id:row.referenceId},{limit:1},signal)
  expect(out.body.items[0]?.text).toContain('What is this?')
  expect(readConversation).not.toHaveBeenCalled()
- } finally { await rm(root,{recursive:true,force:true}) }
+ } finally { await removeTemp(root) }
 })
 
 

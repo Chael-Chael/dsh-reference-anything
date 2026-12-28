@@ -1,16 +1,17 @@
 import { constants } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { appendDownloadDirectoryPrefix, isFullyQualifiedDownloadDirectory, validateDownloadDirectory } from '../src/download-directory.ts'
 import WebChatHistoryService from '../src/sources/web-chat/index.ts'
 import { settingsRecordSchema, type SettingsRecord } from '../src/wire.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 const roots: string[] = []
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
+  await Promise.all(roots.splice(0).map(root => removeTemp(root)))
 })
 
 async function temporaryRoot(): Promise<string> {

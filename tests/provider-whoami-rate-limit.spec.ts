@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, expect, it, vi } from 'vitest'
 // @ts-expect-error -- plain JS adapter module, shipped to OpenCLI rather than compiled here.
 import { whoamiScript as chatgptWhoamiScript } from '../opencli-plugin/chatgpt.js'
 // @ts-expect-error -- plain JS adapter module, shipped to OpenCLI rather than compiled here.
@@ -26,40 +26,10 @@ afterAll(() => {
   }
 })
 
-describe('provider identity rate limits', () => {
-  it('returns RATE_LIMIT when ChatGPT rejects the identity probe with 429', async () => {
-    const fetch = vi.fn(async () => new Response(null, { status: 429 }))
-
-    const result = JSON.parse(await compileWhoami(chatgptWhoamiScript, fetch as typeof globalThis.fetch)())
-
-    expect(result).toEqual({ ok: false, code: 'RATE_LIMIT' })
-    expect(fetch).toHaveBeenCalledOnce()
-  })
-
-  it('returns RATE_LIMIT without probing a DeepSeek fallback endpoint after 429', async () => {
-    const fetch = vi.fn(async () => new Response(null, { status: 429 }))
-
-    const result = JSON.parse(await compileWhoami(deepseekWhoamiScript, fetch as typeof globalThis.fetch)())
-
-    expect(result).toEqual({ ok: false, code: 'RATE_LIMIT' })
-    expect(fetch).toHaveBeenCalledOnce()
-  })
-
-  it('returns RATE_LIMIT without probing a Grok fallback endpoint after 429', async () => {
-    const fetch = vi.fn(async () => new Response(null, { status: 429 }))
-
-    const result = JSON.parse(await compileWhoami(grokWhoamiScript, fetch as typeof globalThis.fetch)())
-
-    expect(result).toEqual({ ok: false, code: 'RATE_LIMIT' })
-    expect(fetch).toHaveBeenCalledOnce()
-  })
-
-  it('returns RATE_LIMIT when Kimi rejects the identity probe with 429', async () => {
-    const fetch = vi.fn(async () => new Response(null, { status: 429 }))
-
-    const result = JSON.parse(await compileWhoami(kimiWhoamiScript, fetch as typeof globalThis.fetch)())
-
-    expect(result).toEqual({ ok: false, code: 'RATE_LIMIT' })
-    expect(fetch).toHaveBeenCalledOnce()
-  })
+it.each([
+  ['ChatGPT', chatgptWhoamiScript], ['DeepSeek', deepseekWhoamiScript], ['Grok', grokWhoamiScript], ['Kimi', kimiWhoamiScript],
+])('returns RATE_LIMIT without a fallback probe when %s answers the identity probe with 429', async (_name, script) => {
+  const fetch = vi.fn(async () => new Response(null, { status: 429 }))
+  expect(JSON.parse(await compileWhoami(script, fetch as typeof globalThis.fetch)())).toEqual({ ok: false, code: 'RATE_LIMIT' })
+  expect(fetch).toHaveBeenCalledOnce()
 })

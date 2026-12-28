@@ -18,6 +18,7 @@ import { localIdForTarget, localReferencePlugin } from '../src/sources/local-age
 import { decodeLocalId, encodeLocalId, nameDefaultRoots, type LocalRoot } from '../src/sources/local-agent/ids.ts'
 import { readAllText, referenceBytes } from '../src/reference-source.ts'
 import { ALL_LOCAL_AGENTS } from '../src/wire.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 let mentionFiber: { dispose(): Promise<void> }
 let toolFiber: { dispose(): Promise<void> }
@@ -59,7 +60,7 @@ beforeEach(async () => {
   ctx.provide('llm', { resolveModelInfo: async () => ({ context: { contextWindow: 100000 } }) })
   agent = { session: Session.create(SessionId('local-test')), options: { provider: 'test', model: 'test' } } as Agent
 })
-afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+afterEach(async () => { await removeTemp(root) })
 
 const text = (result: { content: readonly { type: string; text?: string }[] }) => result.content.filter(row => row.type === 'text').map(row => row.text).join('\n')
 const grant = (value = id) => ctx.references.grantPlugin(String(agent.session.id), 'local', value)
@@ -178,9 +179,9 @@ it('preserves all Unicode text across bounded pages and never loops', async () =
   const content = '中文🌏<references>\\"\n'.repeat(800)
   await writeFile(locator.path, lines({ type: 'session_meta', payload: { id: 'sample' } }, message('user', content), message('assistant', 'END')))
   const restored = await readAllText(localReferencePlugin(ctx), id, { budget: 900, signal: new AbortController().signal, cwd: root })
-  expect(restored).toEqual([content.replace(/\n$/u, ''), 'END'].map((value, index) => index === 0 ? restored[0] : value))
   const doc = await loadLocalReference(ctx, agent, locator)
-  expect(restored[0]).toBe(doc.messages[0]!.text)
+  expect(doc.messages[0]!.text.trimEnd()).toBe(content.trimEnd())
+  expect(restored).toEqual([doc.messages[0]!.text, 'END'])
 })
 
 it('searches case-sensitively, starts reads at hits and pages hits without gaps', async () => {
@@ -263,7 +264,7 @@ it('retains path and identity guards and rejects symlink escapes', async () => {
     await expect(loadLocalReference(ctx, agent, { ...locator, sessionId: 'forged' })).rejects.toThrow()
     grant('codex:escape/other.jsonl#sample')
     expect(failure(await read({}, 'codex:escape/other.jsonl#sample')).code).toBe('UNAUTHORIZED')
-  } finally { await rm(outside, { recursive: true, force: true }) }
+  } finally { await removeTemp(outside) }
 })
 
 it('lists local ids by metadata, newest first, filters by agent and restarts when the listing changes', async () => {

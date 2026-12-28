@@ -1,5 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, writeFile, rm, mkdir, symlink } from 'node:fs/promises'
+import { afterAll, afterEach, expect, it, vi } from 'vitest'
+import { mkdtemp, readFile, writeFile, mkdir, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,27 +10,33 @@ import { chatImportReference, readChatImport } from '../src/chat-import-reader.t
 import { ALL_LOCAL_AGENTS } from '../src/wire.ts'
 import { scanFormat } from '../src/chat-import-discovery.ts'
 import { Worker } from 'node:worker_threads'
+import { removeTemp } from './helpers/temp.ts'
 
 const dirs: string[] = []
 async function temporary() { const dir = await mkdtemp(join(tmpdir(), 'reference-reader-')); dirs.push(dir); return dir }
-afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }) })
+afterEach(async () => { for (const dir of dirs.splice(0)) await removeTemp(dir) })
+// The availability check loads every parser, so all reads share one worker.
+let worker: Worker | undefined
+afterAll(async () => { await worker?.terminate() })
+function availability(target: { format: string; path: string; sessionId: string }): Promise<string> {
+  const current = worker ??= new Worker(new URL('../vendor/chat-import-reader/availability-worker.mjs', import.meta.url))
+  return new Promise((resolve, reject) => {
+    current.once('message', value => { current.off('error', reject); resolve(value.state) })
+    current.once('error', reject)
+    current.postMessage({ id: 'test', target })
+  })
+}
 const read = async (format: string, path: string, sessionId = 'sample') => {
   const result = await readLocalConversation({ format, path, sessionId, limit: 100, detail: 'full' })
   const structured = await readLocalConversation({ format, path, sessionId, limit: 100, detail: 'full', structured: true }) as { revision: string; messages: Array<{ number: number }> }
   expect(structured.messages.map(row => row.number)).toEqual(structured.messages.map((_, i) => i + 1))
   const again = await readLocalConversation({ format, path, sessionId, limit: 1, detail: 'summary', structured: true, revision: structured.revision }) as { revision: string }
   expect(again.revision, `${format} projection must be deterministic`).toBe(structured.revision)
-  const worker = new Worker(new URL('../vendor/chat-import-reader/availability-worker.mjs', import.meta.url))
-  try {
-    const state = await new Promise<string>((resolve, reject) => {
-      worker.once('message', value => resolve(value.state))
-      worker.once('error', reject)
-      worker.postMessage({ id: 'test', target: { format, path, sessionId } })
-    })
-    expect(state, `${format} readable content must not be hidden`).not.toBe('empty')
-  } finally { await worker.terminate() }
+  expect(await availability({ format, path, sessionId }), `${format} readable content must not be hidden`).not.toBe('empty')
   return result
 }
+// Databases are written in one transaction: on Windows every commit is a slow
+// disk flush, and a row-by-row setup can pass the test timeout on a CI runner.
 const jsonl = (records: unknown[]) => records.map(record => JSON.stringify(record)).join('\n')
 
 it('reports missing Claude Desktop transcript bodies accurately', async () => {
@@ -132,12 +138,13 @@ it.each(['db', 'jsonl'])('preserves Hermes parallel tool calls and results from 
   if (extension === 'db') {
     const db = new DatabaseSync(path)
     try {
-      db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT); CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_calls TEXT, tool_call_id TEXT, timestamp INTEGER)')
+      db.exec('BEGIN; CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT); CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_calls TEXT, tool_call_id TEXT, timestamp INTEGER)')
       db.prepare('INSERT INTO sessions VALUES (?, ?)').run('sample', 'Example')
       db.prepare('INSERT INTO sessions VALUES (?, ?)').run('other', 'Other')
       const insert = db.prepare('INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?)')
       records.forEach((r, i) => insert.run(i, 'sample', r.role, r.content, r.tool_calls ? JSON.stringify(r.tool_calls) : null, r.tool_call_id ?? null, i))
       insert.run(99, 'other', 'user', 'private other session', null, null, 99)
+      db.exec('COMMIT')
     } finally { db.close() }
   } else {
     await writeFile(path, jsonl([{ type: 'session', id: 'sample' }, ...records]))
@@ -199,12 +206,13 @@ it.each(['opencode', 'mimocode', 'kilocode', 'teleagent', 'zcode'])('isolates th
   const path = join(await temporary(), 'sessions.db')
   const db = new DatabaseSync(path)
   try {
-    db.exec('CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, directory TEXT, time_created INTEGER, model TEXT, parent_id TEXT, time_updated INTEGER); CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT); CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);')
+    db.exec('BEGIN; CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, directory TEXT, time_created INTEGER, model TEXT, parent_id TEXT, time_updated INTEGER); CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT); CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);')
     for (const id of ['one', 'two']) {
       db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, NULL, ?)').run(id, id, '/work', 1700000000000, '{}', 1700000000000)
       db.prepare('INSERT INTO message VALUES (?, ?, ?, ?)').run(id, id, 1700000000000, '{"role":"user"}')
       db.prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?)').run(id, id, id, 1700000000000, JSON.stringify({ type: 'text', text: `hello-${id}` }))
     }
+    db.exec('COMMIT')
   } finally { db.close() }
   const before = await readFile(path)
   const out = await read(format, path, 'two')
@@ -225,6 +233,7 @@ it.each(['goose', 'crush', 'zed', 'trae'])('reads a selected %s database without
   const path = join(await temporary(), 'history.db')
   const db = new DatabaseSync(path)
   try {
+    db.exec('BEGIN')
     if (format === 'goose') {
       db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT, session_type TEXT, working_dir TEXT, updated_at TEXT); CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content_json TEXT, created_timestamp INTEGER)')
       db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?)').run('sample', 'Example', 'user', '/work', '2026-01-01 00:00:00')
@@ -242,6 +251,7 @@ it.each(['goose', 'crush', 'zed', 'trae'])('reads a selected %s database without
       db.exec('CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)')
       db.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('memento/icube-ai-agent-storage', JSON.stringify({ list: [{ sessionId: 'sample', title: 'Example', messages: [{ role: 'user', content: 'hello' }] }] }))
     }
+    db.exec('COMMIT')
   } finally { db.close() }
   const before = await readFile(path)
   expect(JSON.stringify(await read(format, path))).toContain('hello')

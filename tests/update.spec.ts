@@ -1,14 +1,15 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { compareVersions, fetchGitHubReleaseNotes, fetchLatestVersion, findOwningProfileDir, GITHUB_RELEASE_URL, NPM_LATEST_URL, PackageUpdateManager } from '../src/update.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 const temporaryRoots: string[] = []
 
 afterEach(async () => {
   vi.unstubAllGlobals()
-  await Promise.all(temporaryRoots.splice(0).map(root => rm(root, { recursive: true, force: true })))
+  await Promise.all(temporaryRoots.splice(0).map(root => removeTemp(root)))
 })
 
 async function installedProfile(version = '0.2.1'): Promise<{ packageRoot: string; profileDir: string }> {

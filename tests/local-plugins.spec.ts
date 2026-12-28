@@ -2,11 +2,12 @@ import { Context } from '@deepseek-ai/cordis'
 import { Loader } from '@deepseek-ai/cordis-plugin-loader'
 import { Include, applyEntryPatches } from '@deepseek-ai/cordis-plugin-include'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { LocalPluginRemote } from '../src/sources/local-plugin-remote.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 describe('local plugin discovery', () => {
   let root: string
@@ -22,12 +23,11 @@ describe('local plugin discovery', () => {
     vi.spyOn(ctx.loader, 'import').mockImplementation(async name => name === 'cordis:include' ? Include : ({
       name, inject: name === 'waiting-plugin' ? ['missingService'] : [], apply: () => {},
     }))
-    ctx.provide('references', { settingsOf: () => ({ onlyLive: false, showDeepSeek: true }) } as never)
     remote = new LocalPluginRemote(ctx, () => ({ onlyLive: false, showDeepSeek: true }))
   })
   afterEach(async () => {
     await ctx.fiber.dispose()
-    await rm(root, { recursive: true, force: true })
+    await removeTemp(root)
     vi.restoreAllMocks()
   })
 
