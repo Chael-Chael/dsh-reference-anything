@@ -91,6 +91,10 @@ const result = await build({
         // The DB reader already normalizes messages to parts before conversion.
         source = replace(source, '|| textFromValue(message && message.body)', '|| textFromValue(message && message.parts)\n    || textFromValue(message && message.body)')
       }
+      if (file === 'lib/convert/opencowork.mjs') {
+        // Scanned ids carry no layout prefix, so a prefixed source id never matches the requested session.
+        source = replace(source, 'sourceId: stableId,', 'sourceId: sourceId || stableId,')
+      }
       // Reading one session must not load and parse every other session of its database.
       if (file === 'lib/sources/opencode.mjs') {
         source = replace(source, 'const sessions = readDb(path, { fullHistory: args.fullHistory === true, filter })', 'const sessions = readDb(path, { fullHistory: args.fullHistory === true, filter, sessionIds: sessionSelection(args) })')
@@ -104,6 +108,28 @@ const result = await build({
         source = replace(source, `function ${read}OrThrow(path) {\n  const sessions = ${read}(path)`, `function ${read}OrThrow(path, sessionIds) {\n  const sessions = ${read}(path, sessionIds)`)
         source = replace(source, `const sessions = ${read}OrThrow(path)`, `const sessions = ${read}OrThrow(path, sessionSelection(args))`)
         source = replace(source, 'for (const row of read.rows) {\n', 'for (const row of read.rows) {\n      if (sessionIds && !sessionIds.includes(row.id)) continue\n')
+      }
+      if (file === 'lib/sources/kilocode.mjs') {
+        source = replace(source, '    fullHistory: options.fullHistory === true,\n', '    fullHistory: options.fullHistory === true,\n    sessionIds: options.sessionIds,\n')
+      }
+      if (file === 'lib/sources/zcode.mjs') {
+        source = replace(source, 'export function readZcodeDb(dbPath) {', 'export function readZcodeDb(dbPath, sessionIds) {')
+        source = replace(source, 'for (const row of sessionRows) {\n', 'for (const row of sessionRows) {\n      if (sessionIds && !sessionIds.includes(row.id)) continue\n')
+        source = replace(source, 'function readZcodeTarget(path) {', 'function readZcodeTarget(path, sessionIds) {')
+        source = replace(source, 'return readZcodeDb(path)', 'return readZcodeDb(path, sessionIds)')
+        source = replace(source, '  const sessions = readZcodeTarget(readPath)\n  const results', '  const sessions = readZcodeTarget(readPath, zcodeId ? [zcodeId] : sessionSelection(args))\n  const results')
+      }
+      if (file === 'lib/sources/opencowork.mjs') {
+        source = replace(source, 'export function readOpencoworkDb(dbPath) {', 'export function readOpencoworkDb(dbPath, sessionIds) {')
+        source = replace(source, '(db, read) => read.rows.map((row) => {', '(db, read) => read.rows.filter((row) => !sessionIds || sessionIds.includes(row.id)).map((row) => {')
+        source = replace(source, 'function readOpencoworkDbOrThrow(path) {\n  const sessions = readOpencoworkDb(path)', 'function readOpencoworkDbOrThrow(path, sessionIds) {\n  const sessions = readOpencoworkDb(path, sessionIds)')
+        source = replace(source, 'const sessions = readOpencoworkDbOrThrow(path)', 'const sessions = readOpencoworkDbOrThrow(path, sessionSelection(args))')
+      }
+      if (file === 'lib/sources/zed.mjs') {
+        source = replace(source, 'export function readZedDb(dbPath) {', 'export function readZedDb(dbPath, sessionIds) {')
+        source = replace(source, '      const thread = decodeThreadRow(row)\n', '      if (sessionIds && !sessionIds.includes(row.id)) continue\n      const thread = decodeThreadRow(row)\n')
+        source = replace(source, 'function readZedDbOrThrow(path) {\n  const decoded = readZedDb(path)', 'function readZedDbOrThrow(path, sessionIds) {\n  const decoded = readZedDb(path, sessionIds)')
+        source = replace(source, 'const decoded = readZedDbOrThrow(path)\n  const results', 'const decoded = readZedDbOrThrow(path, sessionSelection(args))\n  const results')
       }
       if (file === 'lib/sources/hermes.mjs') {
         source = replace(source, 'export function readHermesDb(dbPath) {', 'export function readHermesDb(dbPath, sessionIds) {')

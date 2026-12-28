@@ -3561,7 +3561,7 @@ function convertOpencoworkJson(raw, args = {}) {
     version: SESSION_FORMAT_VERSION,
     id: sessionId,
     createdAt: args.createdAt ?? (Number.isFinite(session.createdAt) ? session.createdAt : null) ?? firstMessageTime ?? Date.now(),
-    sourceId: stableId
+    sourceId: sourceId || stableId
   };
   if (typeof session.cwd === "string" && session.cwd) meta.cwd = session.cwd;
   const explicit = typeof session.title === "string" ? session.title.trim() : "";
@@ -10248,11 +10248,12 @@ function decodeThreadRow(row) {
     return null;
   }
 }
-function readZedDb(dbPath) {
+function readZedDb(dbPath, sessionIds) {
   return readOptionalDb(dbPath, zedRows, (_db, read) => {
     const out = [];
     const failed = [];
     for (const row of read.rows) {
+      if (sessionIds && !sessionIds.includes(row.id)) continue;
       const thread = decodeThreadRow(row);
       if (!thread) {
         failed.push(row.id);
@@ -10276,8 +10277,8 @@ function readZedDb(dbPath) {
   });
 }
 var NOT_ZED_DB = "\u4E0D\u662F Zed \u7EBF\u7A0B\u5E93\uFF08\u7F3A threads \u5355\u8868\u6216 data_type/data/summary \u5217\uFF09: ";
-function readZedDbOrThrow(path) {
-  const decoded = readZedDb(path);
+function readZedDbOrThrow(path, sessionIds) {
+  const decoded = readZedDb(path, sessionIds);
   if (!decoded) throw new Error(NOT_ZED_DB + path);
   return decoded;
 }
@@ -10292,7 +10293,7 @@ var undecodable = (id) => "undecodable thread payload (" + id + ")";
 var ZED_DB_CANDIDATES = [["threads.db"], ["threads", "threads.db"]];
 async function previewZedFile(ctx, target, args) {
   const path = target.displayPath || ctx.fs.processPath(target);
-  const decoded = readZedDbOrThrow(path);
+  const decoded = readZedDbOrThrow(path, sessionSelection(args));
   const results = previewSessionSet(decoded.threads, {
     path,
     args,
@@ -11084,8 +11085,8 @@ function messagesOf(db, read, sessionId) {
     };
   });
 }
-function readOpencoworkDb(dbPath) {
-  return readOptionalDb(dbPath, readRows, (db, read) => read.rows.map((row) => {
+function readOpencoworkDb(dbPath, sessionIds) {
+  return readOptionalDb(dbPath, readRows, (db, read) => read.rows.filter((row) => !sessionIds || sessionIds.includes(row.id)).map((row) => {
     const summary = summaryOf2(row, read);
     return {
       ...summary,
@@ -11095,8 +11096,8 @@ function readOpencoworkDb(dbPath) {
   }));
 }
 var NOT_OPENCOWORK_DB = "\u4E0D\u662F openCoWork / NextCoWork \u4F1A\u8BDD\u5E93\uFF08\u4E24\u4EE3 sessions/messages \u5173\u952E\u5217\u5747\u4E0D\u5339\u914D\uFF09: ";
-function readOpencoworkDbOrThrow(path) {
-  const sessions = readOpencoworkDb(path);
+function readOpencoworkDbOrThrow(path, sessionIds) {
+  const sessions = readOpencoworkDb(path, sessionIds);
   if (!sessions) throw new Error(NOT_OPENCOWORK_DB + path);
   return sessions;
 }
@@ -11104,7 +11105,7 @@ var convertOne = (args, path) => (session) => convertOpencoworkJson(JSON.stringi
 var DB_CANDIDATES = [["data.db"], ["data", "nextcowork.db"], ["nextcowork.db"]];
 async function previewOpencoworkFile(ctx, target, args) {
   const path = target.displayPath || ctx.fs.processPath(target);
-  const sessions = readOpencoworkDbOrThrow(path);
+  const sessions = readOpencoworkDbOrThrow(path, sessionSelection(args));
   const results = previewSessionSet(sessions, {
     path,
     args,
@@ -11174,6 +11175,7 @@ function readKilocodeDb(dbPath, options = {}) {
   }) ?? /* @__PURE__ */ new Set();
   return readOpencodeDb(dbPath, {
     fullHistory: options.fullHistory === true,
+    sessionIds: options.sessionIds,
     filter: (s) => skipIds.has(s.id) || typeof options.filter === "function" && options.filter(s)
   });
 }
@@ -11192,7 +11194,7 @@ import { existsSync, readFileSync as readFileSync2 } from "node:fs";
 function zcodeDefaultDbPath(home = homedir3()) {
   return join6(home, ".zcode", "cli", "db", "db.sqlite");
 }
-function readZcodeDb(dbPath) {
+function readZcodeDb(dbPath, sessionIds) {
   return withReadOnlyDb(dbPath, (db) => {
     const sessions = [];
     const sessionRows2 = db.prepare(
@@ -11202,6 +11204,7 @@ function readZcodeDb(dbPath) {
     const messagesOf2 = db.prepare("SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created, id");
     const partsOf2 = db.prepare("SELECT id, time_created, data FROM part WHERE message_id = ? ORDER BY time_created, id");
     for (const row of sessionRows2) {
+      if (sessionIds && !sessionIds.includes(row.id)) continue;
       const messages = messagesOf2.all(row.id);
       const msgs = [];
       let summary;
@@ -11380,11 +11383,11 @@ function zcodeTarget(ctx, target, args) {
   const zcodeId = typeof args.zcodeId === "string" && args.zcodeId ? args.zcodeId : isPseudo ? rawPath.slice("zcode://".length) : void 0;
   return { path, zcodeId, readPath: isPseudo ? zcodeDefaultDbPath() : path };
 }
-function readZcodeTarget(path) {
+function readZcodeTarget(path, sessionIds) {
   if (typeof path === "string" && /\.jsonl$/i.test(path)) {
     return readZcodeTranscript(path);
   }
-  return readZcodeDb(path);
+  return readZcodeDb(path, sessionIds);
 }
 var zcodeMissing = (zcodeId) => "zcode \u4F1A\u8BDD\u4E0D\u5B58\u5728: " + zcodeId;
 function zcodeContentText(content) {
@@ -11422,7 +11425,7 @@ function transcriptToolInput(raw) {
 }
 async function previewZcodeFile(ctx, target, args) {
   const { path, zcodeId, readPath } = zcodeTarget(ctx, target, args);
-  const sessions = readZcodeTarget(readPath);
+  const sessions = readZcodeTarget(readPath, zcodeId ? [zcodeId] : sessionSelection(args));
   const results = previewSessionSet(sessions, {
     path,
     args,

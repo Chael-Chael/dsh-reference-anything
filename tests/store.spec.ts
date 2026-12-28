@@ -43,11 +43,11 @@ function turns(count: number, prefix = 'old'): ProviderTurnRow[] {
   }))
 }
 
+/** Lists like the real runner: identity and rows arrive together from `syncIndex`. */
 function fakeRunner(overrides: Partial<OpenCliRunner> = {}): OpenCliRunner {
   return {
     health: async () => ({ extensionCompatible: true }),
-    whoami: async () => 'account-hash',
-    history: async () => [history],
+    syncIndex: async () => ({ accountScope: 'account-hash', sinceApplied: '', rows: [history] }),
     detail: async () => turns(2),
     ...overrides,
   } as unknown as OpenCliRunner
@@ -280,7 +280,7 @@ describe('conversation mirror', () => {
   it('persists cancellation even when account discovery has not completed', async () => {
     const db = store()
     const manager = new ConversationSyncManager(db, () => fakeRunner({
-      whoami: async (_provider, signal) => await new Promise<string>((_resolve, reject) => {
+      syncIndex: async (_provider, signal) => await new Promise<never>((_resolve, reject) => {
         signal?.addEventListener('abort', () => { reject(signal.reason) }, { once: true })
       }),
     }))

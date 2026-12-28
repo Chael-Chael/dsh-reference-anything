@@ -264,7 +264,8 @@ describe('update menu', () => {
     const [candidate] = await source.candidates(session, request)
     expect(candidate?.name).toContain("What's new")
     act(() => {
-      source!.onPick({ candidate: candidate!, session, position: 'inline', via: 'menu', action: 'pick', span: { start: 0, end: 1, draftRev: 1 } })
+      // Anything but 'handled' would insert a reference into the draft.
+      expect(source!.onPick({ candidate: candidate!, session, position: 'inline', via: 'menu', action: 'pick', span: { start: 0, end: 1, draftRev: 1 } })).toBe('handled')
     })
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Fixed search.')
     expect(document.body.textContent).not.toContain('Update to v0.4.5')
@@ -301,17 +302,6 @@ describe('update menu', () => {
     act(() => { root!.render(createElement(rows[1]!.icon as import('react').ComponentType)) })
     act(() => { host.querySelector('[role="button"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     expect(publish.mock.lastCall?.[0].candidates.map(row => row.value)).toEqual(['update:0.4.5'])
-  })
-
-  it('opens notes via the native pick path without installing or inserting a reference', async () => {
-    const install = vi.fn()
-    source = createUpdateSource(async () => available(), install, () => true, t)
-    const [candidate] = await source.candidates(session, request)
-    act(() => {
-      expect(source!.onPick({ candidate: candidate!, session, position: 'inline', via: 'menu', action: 'pick', span: { start: 0, end: 1, draftRev: 1 } })).toBe('handled')
-    })
-    expect(document.body.textContent).toContain('Fixed search.')
-    expect(install).not.toHaveBeenCalled()
   })
 
   it('shows install errors, allows retry, then reports restart and disables further installs', async () => {

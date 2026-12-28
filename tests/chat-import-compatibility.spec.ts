@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { Loader } from '@deepseek-ai/cordis-plugin-loader'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -9,6 +9,7 @@ import { chatImportCompatibility, missingChatImportApis, upgradeChatImport } fro
 const installBundle = vi.fn()
 import { resolveLocalPlugins } from '../src/local-plugins.ts'
 import { LocalAgentRemote } from '../src/sources/local-agent/remote.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 vi.mock('../src/local-plugins.ts', () => ({ resolveLocalPlugins: vi.fn() }))
 
@@ -25,7 +26,7 @@ beforeEach(async () => {
   vi.mocked(resolveLocalPlugins).mockResolvedValue([{ id: 'import', name: 'dsh-chat-import', label: 'Chat Import', version: '0.25.2', status: 'live' }])
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ name: 'dsh-chat-import', version: '0.26.6' })))
 })
-afterEach(async () => { await ctx.fiber.dispose(); await rm(directory, { recursive: true, force: true }); vi.unstubAllGlobals() })
+afterEach(async () => { await ctx.fiber.dispose(); await removeTemp(directory); vi.unstubAllGlobals() })
 
 it('checks actual capabilities, including incomplete or absent services', () => {
   expect(missingChatImportApis(undefined)).toEqual(['scanDiscover', 'importPath', 'resumeSummary'])

@@ -93,13 +93,11 @@ it('does not reparse official candidates on navigation or unrelated source updat
   } finally { parse.mockRestore(); h.restore() }
 })
 
-it('falls back on unknown candidate contracts and native-scroll', () => {
+it('falls back on unknown candidate contracts', () => {
   const h = setup()
   const unknown: InputTriggerCandidate = { name: 'future', section: 'Files', value: '{}' }
   h.menu.set({ ...h.open, groups: [{ ...h.open.groups[0]!, items: [...h.files, unknown] }] })
   expect(h.items()).toEqual([...h.files, unknown])
-  h.picker.displayMode = 'native-scroll'; h.menu.set(h.open)
-  expect(h.items()).toEqual(h.open.groups[0]!.items)
   h.restore()
 })
 

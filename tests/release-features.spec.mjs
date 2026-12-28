@@ -41,20 +41,17 @@ describe('release feature assets', () => {
     expect(() => loadReleaseFeatures(root)).toThrow('Media requires alt text')
   })
 
-  it('validates and packages the checked-in release content', () => {
-    const current = loadReleaseFeatures(resolve('docs/release'))['0.5.2']
-    expect(current).toHaveLength(3)
-    expect(current.every(card => card.en.title && card.en.description)).toBe(true)
-    expect(loadReleaseFeatures(resolve('docs/release'))['0.5.1']).toBeUndefined()
-    const bilingual = loadReleaseFeatures(resolve('docs/release'))['0.5.0']
-    expect(bilingual).toHaveLength(6)
-    expect(bilingual.every(card => card.en.title && card.en.description)).toBe(true)
-    expect(bilingual.slice(0, 5).every(card => card.en.alt && card.media.startsWith(mediaBase))).toBe(true)
-    const cards = loadReleaseFeatures(resolve('docs/release'))['0.4.4']
-    expect(cards).toHaveLength(6)
-    expect(cards.slice(0, 5).every(card => card.media.startsWith(mediaBase))).toBe(true)
-    expect(cards.at(-1)).toMatchObject({ title: '未来更新预告' })
-    expect(cards.at(-1).media).toBeUndefined()
-    expect(cards.at(-1).description.trim()).not.toBe('')
+  it('loads every checked-in release, in both languages since 0.5.0', () => {
+    const releases = loadReleaseFeatures(resolve('docs/release'))
+    expect(Object.keys(releases)).toEqual(expect.arrayContaining(['0.4.4', '0.5.0', '0.5.2']))
+    for (const [version, cards] of Object.entries(releases)) {
+      expect(cards.length, version).toBeGreaterThan(0)
+      for (const card of cards) {
+        if (card.media) expect(card.media.startsWith(mediaBase), version).toBe(true)
+        if (version === '0.4.4') continue
+        expect(card.en?.title && card.en.description, `${version}: ${card.title}`).toBeTruthy()
+        if (card.media) expect(card.en.alt, `${version}: ${card.title}`).toBeTruthy()
+      }
+    }
   })
 })

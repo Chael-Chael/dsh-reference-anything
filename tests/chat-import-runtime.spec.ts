@@ -1,12 +1,13 @@
 import { Context } from '@deepseek-ai/cordis'
 import { Loader } from '@deepseek-ai/cordis-plugin-loader'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chatImportCompatibility, ensureChatImport } from '../src/chat-import-compatibility.ts'
 import { resolveLocalPlugins } from '../src/local-plugins.ts'
+import { removeTemp } from './helpers/temp.ts'
 vi.mock('../src/local-plugins.ts', () => ({ resolveLocalPlugins: vi.fn(async () => []) }))
 let ctx: Context
 let directory: string
@@ -21,7 +22,7 @@ beforeEach(async () => {
   await ctx.plugin(Loader, { baseUrl: pathToFileURL(directory).href + '/' })
   ctx.provide('pluginManager', { installBundle } as never)
 })
-afterEach(async () => { await ctx.fiber.dispose(); await rm(directory, { recursive: true, force: true }); vi.unstubAllGlobals() })
+afterEach(async () => { await ctx.fiber.dispose(); await removeTemp(directory); vi.unstubAllGlobals() })
 it.each([true, false])('does not reinstall existing providers (selected=%s)', async selected => {
   await writeFile(join(directory, 'package.json'), JSON.stringify({ dependencies: { 'dsh-chat-import': '0.25.2' }, dsh: { profile: { bundles: selected ? ['dsh-chat-import'] : [] } } }))
   await ensureChatImport(ctx)

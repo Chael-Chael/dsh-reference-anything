@@ -111,14 +111,16 @@ describe('web file children: authorization boundary', () => {
     } finally { await mounted.dispose() }
   })
 
-  it.each(['a'.repeat(63), `${'a'.repeat(64)}x`, 'A'.repeat(64), ' '])(
+  it.each([
+    ['a'.repeat(63), 'UNAUTHORIZED'], [`${'a'.repeat(64)}x`, 'UNAUTHORIZED'], ['A'.repeat(64), 'UNAUTHORIZED'], [' ', 'UNAUTHORIZED'],
+  ])(
     'fails closed without downloading for a stored account scope %j',
-    async (accountScope) => {
+    async (accountScope, code) => {
       const mounted = await mount(accountScope)
       try {
         const result = await run(mounted.ctx)
         expect(result.isError).toBe(true)
-        expect(['UNAUTHORIZED', 'NOT_FOUND']).toContain((result.error?.info as { code?: string }).code)
+        expect(result.error?.info).toMatchObject({ code })
         expect(runnerAttachment).not.toHaveBeenCalled()
       } finally { await mounted.dispose() }
     },

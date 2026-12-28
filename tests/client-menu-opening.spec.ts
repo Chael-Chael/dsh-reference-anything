@@ -9,10 +9,9 @@ function setup() {
   let state: MenuState = { open: false, hit: null, generation: 0, groups: [], highlight: null }
   const menu = { getSnapshot: () => state, set: (next: MenuState) => { state = next } }
   const originalSet = menu.set
-  const service = { sessionOf: () => ({ menu }) } as unknown as InputTriggerServiceContract
   // A session controller is stable across calls in DSH.
   const controller = { menu }
-  service.sessionOf = (() => controller) as unknown as typeof service.sessionOf
+  const service = { sessionOf: () => controller } as unknown as InputTriggerServiceContract
   const sessionOf = service.sessionOf
   dispose = adoptMenuOpening(service)
   service.sessionOf({} as never)

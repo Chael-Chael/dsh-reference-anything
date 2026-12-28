@@ -69,9 +69,7 @@ beforeEach(async () => {
 
 describe('registration', () => {
   it('registers only the single reference tool', () => {
-    const names = ctx.tools.schemas().map(schema => schema.name)
-    expect(names).toContain('reference')
-    for (const name of ['reference_list', 'reference_read', 'reference_search', 'reference_attachment', 'external_reference_read', 'reference_image']) expect(names).not.toContain(name)
+    expect(ctx.tools.schemas().map(schema => schema.name).filter(name => name.includes('reference'))).toEqual(['reference'])
   })
 
   it('keeps the tool description the same however many sources are loaded', async () => {
