@@ -16,6 +16,8 @@ export interface PickerMenuUpdate {
   /** Reopen the just-closed menu after one of this source's handled picks. */
   reopen: boolean
   anchor?: MenuViewportAnchor
+  /** Row to select instead of keeping the current position. */
+  highlight?: number
 }
 
 export type PickerMenuUpdater = (update: PickerMenuUpdate) => boolean
@@ -57,7 +59,9 @@ export function createPickerMenuUpdater(
       const groups = base.groups.map(group => group.source === update.source
         ? { ...group, status: 'ready' as const, items: update.candidates }
         : group)
-      const highlight = update.reopen
+      const highlight = update.highlight !== undefined && update.candidates.length > update.highlight
+        ? { source: update.source, index: update.highlight }
+        : update.reopen
         ? retainedHighlight(before, update.candidates, update.source)
         : validHighlight(base, update.candidates, update.source) ? base.highlight : null
       controller.menu.set({ ...base, open: true, groups, highlight })
@@ -143,7 +147,7 @@ function isPickerMenuAction(candidate: InputTriggerCandidate | undefined): boole
   if (candidate?.value === undefined) return false
   try {
     const value = JSON.parse(candidate.value) as { kind?: unknown; action?: unknown }
-    return value.kind === 'agent-import' || value.kind === 'agent-resume'
+    return value.kind === 'agent-import' || value.kind === 'agent-resume' || value.kind === 'agent-install'
       || value.kind === 'action' && (value.action === 'expand' || value.action === 'collapse' || value.action === 'sync')
   } catch {
     return false

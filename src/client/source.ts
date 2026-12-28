@@ -208,7 +208,7 @@ type CandidateValue =
   | { kind: 'agent-resume'; reference: AgentReference }
   | { kind: 'agent-back' }
   | { kind: 'agent-warning' }
-  | { kind: 'agent-upgrade' }
+  | { kind: 'agent-install' }
   | { kind: 'drive'; reference: DriveReference }
   | { kind: 'drive-search' }
   | { kind: 'drive-folder'; path: string }
@@ -560,17 +560,22 @@ export function createLocalAgentSource(
   actions: AgentActionsSettings = defaultPickerSettings().agents,
   chatImport?: { status(): Promise<ChatImportCompatibility | undefined>; upgrade(): Promise<void> },
 ): RefreshablePickerSource {
-  let upgrading = false
-  let upgradeError: string | undefined
-  let upgradeAvailable = false
   const availableActions = (id: string): Array<'agent-import' | 'agent-resume'> => [
     ...(actions.showImport && importAndOpen ? ['agent-import' as const] : []),
     ...(actions.showSummary && resume && /^(claude-code|codex):/u.test(id) ? ['agent-resume' as const] : []),
   ]
-  const selections = new Map<SessionId, { reference: AgentReference; query: string; previousQuery: string; confirmImport?: boolean; busy?: 'agent-import' | 'agent-resume'; error?: string }>()
+  const selections = new Map<SessionId, { reference: AgentReference; query: string; previousQuery: string; confirmImport?: boolean; busy?: 'agent-import' | 'agent-resume' | 'agent-install'; error?: string; install?: ChatImportCompatibility }>()
   const queries = new Map<SessionId, string>()
   const pending = new Set<string>()
+  const backRow = (): InputTriggerCandidate => ({ icon: candidateIcon(PICKER_ICON_MARKER['undo-2']), name: t('agent.back'), value: encodeCandidate({ kind: 'agent-back' }) })
   const actionRows = (selected: NonNullable<ReturnType<typeof selections.get>>): InputTriggerCandidate[] => {
+    // Going back comes first here: a repeated Enter must not confirm an installation.
+    if (selected.install) return [backRow(), {
+      icon: () => '↑',
+      name: t(selected.busy === 'agent-install' ? 'chatImport.upgrading' : selected.install.version ? 'chatImport.confirmUpgrade' : 'chatImport.confirmInstall'),
+      description: selected.error ?? t('chatImport.confirmDetail'),
+      value: encodeCandidate({ kind: 'agent-install' }),
+    }]
     const available = availableActions(selected.reference.id).filter(kind => !selected.confirmImport || kind === 'agent-import')
     const confirm = available.length === 1 && !actions.skipConfirmation
     return [
@@ -582,12 +587,19 @@ export function createLocalAgentSource(
         description: selected.error ?? `${selected.reference.label} · ${t(kind === 'agent-import' ? 'agent.importDetail' : 'agent.resumeDetail')}`,
         value: encodeCandidate({ kind, reference: selected.reference, ...(kind === 'agent-import' && confirm ? { confirmed: true } : {}) }),
       })),
-      { icon: candidateIcon(PICKER_ICON_MARKER['undo-2']), name: t('agent.back'), value: encodeCandidate({ kind: 'agent-back' }) },
+      backRow(),
     ]
   }
-  const publish = (sessionId: SessionId, reopen: boolean): void => {
+  const publish = (sessionId: SessionId, reopen: boolean, highlight?: number): void => {
     const selected = selections.get(sessionId)
-    if (selected) options.updateMenu?.({ sessionId, source: AGENT_SOURCE, query: selected.query, candidates: actionRows(selected), reopen })
+    if (selected) options.updateMenu?.({ sessionId, source: AGENT_SOURCE, query: selected.query, candidates: actionRows(selected), reopen, ...(highlight === undefined ? {} : { highlight }) })
+  }
+  /** Import and summaries run in Chat Import. Ask about it only now that the user chose one. */
+  const chatImportMissing = async (): Promise<ChatImportCompatibility | undefined> => {
+    const status = await chatImport?.status()
+    if (!status || status.state === 'ready') return undefined
+    if (status.canUpgrade) return status
+    throw new Error([t(`chatImport.${status.state}`, { version: status.version || '—' }), status.error].filter(Boolean).join(' · '))
   }
   const execute = (kind: 'agent-import' | 'agent-resume', reference: AgentReference, sessionId: SessionId, span: TokenSpan): void => {
     const selected = selections.get(sessionId)
@@ -596,12 +608,29 @@ export function createLocalAgentSource(
     selected.error = undefined
     pending.add(reference.id)
     publish(sessionId, true)
-    void Promise.resolve().then(() => kind === 'agent-import' ? importAndOpen!(sessionId, reference.id) : resume!(sessionId, reference.id, span)).catch(error => {
+    void chatImportMissing().then(missing => {
+      if (missing) { selected.install = missing; return }
+      return kind === 'agent-import' ? importAndOpen!(sessionId, reference.id) : resume!(sessionId, reference.id, span)
+    }).catch(error => {
       selected.error = error instanceof Error ? error.message : String(error)
     }).finally(() => {
       pending.delete(reference.id)
       selected.busy = undefined
-      if (selections.get(sessionId) === selected) publish(sessionId, false)
+      if (selections.get(sessionId) === selected) publish(sessionId, false, selected.install ? 0 : undefined)
+    })
+  }
+  /** The confirmed installation. The import itself still waits for its own pick afterwards. */
+  const install = (sessionId: SessionId): void => {
+    const selected = selections.get(sessionId)
+    if (!chatImport || !selected?.install || selected.busy) return
+    selected.busy = 'agent-install'
+    selected.error = undefined
+    publish(sessionId, true)
+    void chatImport.upgrade().then(chatImportMissing).then(missing => { selected.install = missing }).catch(error => {
+      selected.error = error instanceof Error ? error.message : String(error)
+    }).finally(() => {
+      selected.busy = undefined
+      if (selections.get(sessionId) === selected) publish(sessionId, false, selected.install ? undefined : 0)
     })
   }
   const source: InputTriggerSource = {
@@ -618,34 +647,14 @@ export function createLocalAgentSource(
       if (scoped === undefined) return []
       const match = query.trim().match(/^([^@:\s/]+):(.*)$/u)
       const target = match ? options.sourceAliasTargets?.[match[1]!.toLocaleLowerCase()] : undefined
-      // Start the status probe beside the search; it is cached by the caller and must not add a serial round trip.
-      let statusError: string | undefined
-      const status = chatImport?.status().catch(error => {
-        statusError = error instanceof Error ? error.message : String(error)
-        return undefined
-      })
       const results = await search(session.sessionId, scoped, signal, options.maxCandidates, target as LocalAgent | undefined)
-      const compatibility = await status
-      upgradeAvailable = (compatibility?.state === 'incompatible' || compatibility?.state === 'unavailable') && compatibility.canUpgrade
-      const upgradeRows: InputTriggerCandidate[] = upgrading || upgradeAvailable ? [{
-        icon: () => '↑',
-        name: t(upgrading ? 'chatImport.upgrading' : compatibility?.version ? 'chatImport.upgrade' : 'chatImport.install'),
-        description: upgradeError ?? t(compatibility?.version ? 'chatImport.menuUpgradeDetail' : 'chatImport.menuInstallDetail', { version: compatibility?.version || '—' }),
-        value: encodeCandidate({ kind: 'agent-upgrade' }),
-      }] : chatImport && compatibility?.state !== 'ready' ? [{
-        icon: () => '!',
-        name: t('chatImport.apiAttention'),
-        description: [t(`chatImport.${compatibility?.state ?? 'unavailable'}`, { version: compatibility?.version || '—' }),
-          statusError || compatibility?.error].filter(Boolean).join(' · '),
-        value: encodeCandidate({ kind: 'agent-warning' }),
-      }] : []
       const warnings: InputTriggerCandidate[] = results.filter(row => row.warning !== undefined).map(row => ({
         name: t('agent.scanWarning'), description: `${row.label}: ${row.warning}`, value: encodeCandidate({ kind: 'agent-warning' }),
       }))
       const rows = results.filter(row => row.warning === undefined && (target === undefined || row.kind === target))
       // Agent sessions go untitled far more often than browser chats do, and
       // several in a row can share an opening prompt, so numbering matters.
-      return [...upgradeRows, ...warnings, ...disambiguate(rows.map((row): InputTriggerCandidate => {
+      return [...warnings, ...disambiguate(rows.map((row): InputTriggerCandidate => {
         const title = row.label.trim() || 'Untitled'
         // Same separator rule as web chats: a spaced `@Codex · Title` is
         // otherwise re-projected by the user-bubble renderer as a native pill.
@@ -666,19 +675,7 @@ export function createLocalAgentSource(
     },
     onPick({ candidate, session, action, span }) {
       const value = decodeCandidate(candidate.value)
-      if (value?.kind === 'agent-upgrade') {
-        if (!chatImport || upgrading || !upgradeAvailable) return 'handled'
-        upgrading = true
-        upgradeError = undefined
-        void refreshable.refreshCachedMenu({ refetch: true })
-        void Promise.resolve().then(() => chatImport.upgrade()).catch(error => {
-          upgradeError = error instanceof Error ? error.message : String(error)
-        }).finally(() => {
-          upgrading = false
-          void refreshable.refreshCachedMenu({ refetch: true })
-        })
-        return 'handled'
-      }
+      if (value?.kind === 'agent-install') { install(session.sessionId); return 'handled' }
       if (value?.kind === 'agent-warning') return 'handled'
       if (value?.kind === 'agent-back') {
         const selected = selections.get(session.sessionId)
@@ -727,8 +724,7 @@ export function createLocalAgentSource(
       serialize: ref => Promise.resolve(formatAgentMention(decodeAgentReference(ref))),
     },
   }
-  const refreshable = withDisplayPolicy(source, options, t, candidate => candidate, true)
-  return refreshable
+  return withDisplayPolicy(source, options, t, candidate => candidate, true)
 }
 
 /** The dimmed second line: which agent wrote it, and when it last moved. */
@@ -1156,7 +1152,7 @@ export function withDisplayPolicy(
 
 function isSyncAction(candidate: InputTriggerCandidate): boolean {
   const value = decodeCandidate(candidate.value)
-  return value?.kind === 'agent-upgrade' || value?.kind === 'agent-warning' || (value?.kind === 'action' && value.action === 'sync')
+  return value?.kind === 'agent-warning' || (value?.kind === 'action' && value.action === 'sync')
 }
 
 function escapeLabel(value: string): string { return value.replace(/[\\\]]/gu, match => `\\${match}`) }
