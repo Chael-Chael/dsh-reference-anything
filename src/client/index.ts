@@ -84,6 +84,8 @@ export function apply(ctx: ClientContext): void {
   let activeConversationSource: RefreshablePickerSource | undefined
   let activeDriveSource: RefreshablePickerSource | undefined
   let refreshGeneration = 0
+  /** The Host answered at least once; before that the store holds placeholders that must never be saved. */
+  let settingsKnown = false
   const t = ctx.locale.bind(REFERENCE_ANYTHING_NS)
   const notices = createAutoDismissNotice(() => scope.getSnapshot(), value => { scope.set(value) })
   let applySources: ((picker: PickerSettings | undefined) => void) | undefined
@@ -200,6 +202,7 @@ export function apply(ctx: ClientContext): void {
       if (generation !== refreshGeneration) return
       const stats = freshStats ?? scope.getSnapshot().stats
       const currentSettings = unwrap(settings)
+      settingsKnown = true
       applySources?.(currentSettings.picker)
       scope.set({ ...scope.getSnapshot(), settings: currentSettings, stats, storage: storageResult,
         error: !stats && webChatLoaded ? 'Local conversation statistics are unavailable until the DSH host is restarted.' : undefined, loading: false })
@@ -227,6 +230,7 @@ export function apply(ctx: ClientContext): void {
       if (generation !== refreshGeneration) return
       const stats = freshStats ?? scope.getSnapshot().stats
       const currentSettings = unwrap(settings)
+      settingsKnown = true
       applySources?.(currentSettings.picker)
       scope.set({ ...scope.getSnapshot(), settings: currentSettings, health: health.ok ? health.value : scope.getSnapshot().health, profiles, stats, storage: storageResult,
         error: !stats ? 'Local conversation statistics are unavailable until the DSH host is restarted.' : undefined, loading: false })
@@ -704,7 +708,7 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => () => { for (const dispose of sourceDisposers) dispose(); delete document.documentElement.dataset.dshRefIconStyle; document.documentElement.style.removeProperty('--dsh-ref-kubai-color') }, 'reference-anything.client.sources')
 
   const save = async (settings: SettingsRecord): Promise<boolean> => {
-    if (!remote) return false
+    if (!remote || !settingsKnown) return false
     try {
       const value = unwrap(await remote.settingsUpdate(settings))
       // Enabled agents, scope and directories decide what the catalogs hold.
@@ -834,7 +838,10 @@ export function apply(ctx: ClientContext): void {
       tokenConnect: async (provider: 'deepseek' | 'kimi' | 'qwen' | 'qianwen' | 'doubao', disconnect: boolean) => {
         if (!remote) return
         try {
-          const settings = unwrap(await remote.tokenConnect({ provider, disconnect }))
+          unwrap(await remote.tokenConnect({ provider, disconnect }))
+          // Its reply holds only the Web-chat source's own settings. Kept here, the next save
+          // would write its missing menu and Agent choices back as defaults.
+          const settings = unwrap(await remote.settingsGet())
           scope.set({ ...scope.getSnapshot(), settings, error: undefined })
         } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }) }
       },

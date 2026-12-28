@@ -22,6 +22,8 @@ interface Panel {
   refreshStats(): Promise<void>
   refreshOpenList(polling?: boolean): Promise<void>
   clearProvider(provider: string): Promise<void>
+  tokenConnect(provider: string, disconnect: boolean): Promise<void>
+  save(value: unknown): Promise<boolean>
 }
 interface Dock { suggest(draft: string, skip: ReadonlySet<string>, signal: AbortSignal): Promise<readonly unknown[]> }
 
@@ -32,7 +34,7 @@ afterEach(async () => {
 })
 
 /** Mount the client over a fake Host; `calls` lists every Remote method in call order. */
-async function mount(overrides: Record<string, (...args: never[]) => unknown> = {}, cwd: Record<string, string> = {}) {
+async function mount(overrides: Record<string, (...args: never[]) => unknown> = {}, cwd: Record<string, string> = {}, ready = 'chatImportStatus') {
   const calls: string[] = []
   const answers: Record<string, (...args: never[]) => unknown> = {
     settingsGet: () => ok(settings), sources: () => ok(['web-chat', 'local-agent', 'cloud-drive', 'local-plugin']),
@@ -73,7 +75,7 @@ async function mount(overrides: Record<string, (...args: never[]) => unknown> = 
   apply(ctx)
   const disposers = await Promise.all(effects)
   teardown.push(async () => { for (const dispose of disposers.reverse()) if (typeof dispose === 'function') await dispose() })
-  await vi.waitFor(() => expect(calls).toContain('chatImportStatus'))
+  await vi.waitFor(() => expect(calls).toContain(ready))
   await new Promise(resolve => setTimeout(resolve))
   return { calls, panel, dock, state: () => panel.hooks.scope.getSnapshot(), count: (name: string) => calls.filter(call => call === name).length }
 }
@@ -210,4 +212,22 @@ it('shows the plugin count without waiting for a cold transcript scan', async ()
   await vi.waitFor(() => expect(host.state().agentStats).toEqual([]))
   expect(whileScanning).toBe(2)
   expect(host.state().pluginCount).toBe(2)
+})
+
+it('keeps the menu and Agent choices when an account is connected', async () => {
+  // The reply is the Web-chat source's own record: its Agents are out of date and it has no menu.
+  let connected = false
+  const { picker: _picker, ...webChatOnly } = settings
+  const host = await mount({
+    settingsGet: () => ok({ ...settings, enabledAgents: ['codex'], enabledProviders: connected ? ['kimi'] : [] }),
+    tokenConnect: () => { connected = true; return ok({ ...webChatOnly, enabledProviders: ['kimi'] }) },
+  })
+  await host.panel.tokenConnect('kimi', false)
+  expect(host.state().settings).toMatchObject({ enabledProviders: ['kimi'], enabledAgents: ['codex'], picker: settings.picker })
+})
+
+it('never saves the placeholder settings shown before the Host answered', async () => {
+  const host = await mount({ settingsGet: () => ({ ok: false, error: { code: 'gateway/internal', message: 'not ready' } }), settingsUpdate: (value: never) => ok(value) }, {}, 'settingsGet')
+  expect(await host.panel.save(host.state().settings)).toBe(false)
+  expect(host.count('settingsUpdate')).toBe(0)
 })
