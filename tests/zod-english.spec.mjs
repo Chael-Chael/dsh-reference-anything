@@ -31,7 +31,7 @@ async function bundle(options) {
 
 it('keeps every validation message while bundling only the English texts', async () => {
   const before = await bundle({})
-  const after = await bundle({ plugins: [zodEnglishOnly] })
+  const after = await bundle({ plugins: [zodEnglishOnly], minifyWhitespace: true, minifySyntax: true })
   expect(after.texts).toEqual(before.texts)
   expect(after.texts.join()).toContain('Invalid input: expected string, received number')
   expect(before.extra.length).toBeGreaterThan(40)

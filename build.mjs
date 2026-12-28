@@ -57,6 +57,9 @@ const { metafile } = await build({
   platform: 'browser',
   target: ['es2022'],
   sourcemap: false,
+  // Identifiers keep their names, so error stacks stay readable.
+  minifyWhitespace: true,
+  minifySyntax: true,
   jsx: 'automatic',
   define: { __REFERENCE_RELEASE_FEATURES__: JSON.stringify(releaseFeatures) },
   loader: { '.svg': 'text' },
@@ -77,7 +80,7 @@ const bundledClient = resolve('lib/client.js')
 const clientSource = readFileSync(bundledClient, 'utf8')
   .replaceAll('__REFERENCE_ANYTHING_LOGO_DATA_URI__', logoDataUri)
   .replaceAll('__REFERENCE_ANYTHING_MONO_LOGO_DATA_URI__', monoLogoDataUri)
-const runtimeRequires = [...clientSource.matchAll(/require\("([^"]+)"\)/gu)].map(match => match[1])
+const runtimeRequires = [...clientSource.matchAll(/\brequire\((["'`])(.+?)\1\)/gu)].map(match => match[2])
 const unexpectedRequires = [...new Set(runtimeRequires.filter(specifier => !clientExternals.includes(specifier)))]
 if (unexpectedRequires.length > 0) {
   throw new Error(`client bundle leaked unregistered runtime modules: ${unexpectedRequires.join(', ')}`)
