@@ -8,7 +8,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { createElement } from 'react'
+import { createElement, useSyncExternalStore } from 'react'
 import type { InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { ALL_LOCAL_AGENTS, ALL_PROVIDERS, defaultGroupSettings, defaultPickerSettings, defaultSettingsRecord, samePickerSettings, pickerSourceSchema, type ChatProvider, type LocalAgent, type PickerSettings, type PickerSource, type SettingsRecord } from '../wire.ts'
 import { REFERENCE_ANYTHING_REMOTES, composeRemoteFace, type AgentCandidate, type DriveCandidate, type ReferenceAnythingRemoteFace, type SearchResult, type SyncStatus } from './remote.ts'
@@ -36,6 +36,9 @@ import { agentRowInsert, conversationRowInsert } from './source.ts'
 import { HOST_GROUPS, createReferenceGroupRegistry, hostSourceLoaded } from './source-registry.ts'
 import { createMenuQuery } from './menu-query.ts'
 import { withDisplayPolicy } from './source.ts'
+import { createChatConnector } from './connect-chats.ts'
+import { createFirstRun, type FirstRun } from './first-run.tsx'
+import { createGuideState, guideDue, newInstallation } from './guide-state.ts'
 import { createTtlLoader } from './ttl-loader.ts'
 import { agentCatalogKey, createCatalogCache, filterAgentCatalog, filterConversationCatalog, type Catalog } from './catalog.ts'
 
@@ -49,13 +52,13 @@ const CONVERSATION_CATALOG_TTL_MS = 15_000
 const LIST_CATALOG_TTL_MS = 10_000
 /** Consecutive unanswered progress queries, one per second, before a sync counts as lost. */
 const POLL_FAILURE_LIMIT = 5
-
-declare module '@deepseek-ai/dsh-api-session-controller/client' {
-  interface SessionReferenceSourceMap {
 /** A progress query without any answer counts as unanswered after this long; otherwise the sync row could never unlock. */
 const POLL_TIMEOUT_MS = 30_000
 /** How long a new empty conversation may take to appear before we say that no project is open. */
 const COMPOSER_WAIT_MS = 3_000
+
+declare module '@deepseek-ai/dsh-api-session-controller/client' {
+  interface SessionReferenceSourceMap {
     referenceCandidates: unknown
   }
 }
@@ -130,7 +133,9 @@ export function apply(ctx: ClientContext): void {
     try { const chatImport = await chatImportStatus.get(); scope.set({ ...scope.getSnapshot(), chatImport, chatImportError: undefined }) }
     catch (error) { scope.set({ ...scope.getSnapshot(), chatImportError: message(error) }) }
   }
-  const refreshAgentStats = async (): Promise<void> => {
+  let agentsCounted: Promise<void> | undefined
+  const refreshAgentStats = (): Promise<void> => agentsCounted = countAgents()
+  const countAgents = async (): Promise<void> => {
     if (!remote) return
     // Side by side: the first transcript scan after a Host start can take many seconds.
     await Promise.all([
@@ -138,6 +143,10 @@ export function apply(ctx: ClientContext): void {
       remote.localPlugins().then(unwrap).then(rows => { scope.set({ ...scope.getSnapshot(), pluginCount: rows.length }) }).catch(() => { /* Optional dashboard count. */ }),
     ])
   }
+  /** How far the first-run guide got; the Host stores it. */
+  const guide = createGuideState(() => remote)
+  ctx.effect(() => () => { guide.dispose() }, 'reference-anything.client.guide-state')
+  let firstRun: FirstRun | undefined
   let webChatLoaded = true
   /** Ask the Host which sources are loaded; rebuild the menu groups when that changed. */
   const refreshLoadedSources = async (): Promise<void> => {
@@ -421,6 +430,7 @@ export function apply(ctx: ClientContext): void {
     await refreshLocal()
     void quickRefreshOnOpen()
     void refreshUpdateStatus()
+    void guide.load()
     return () => { remote = undefined; chatImportStatus.clear(); agentCatalogs.clear(); listCatalogs.clear(); menuQuery.clear(); conversationCatalogs.clear(); if (poll) clearInterval(poll); dispose() }
   }, 'reference-anything.client.remote')
 
@@ -478,10 +488,20 @@ export function apply(ctx: ClientContext): void {
       if (remote !== activeRemote) return undefined
       scope.set({ ...scope.getSnapshot(), update })
       return update
-    }, installPackageUpdate, updateMenu, t, ctx.locale)
+    }, installPackageUpdate, updateMenu, t, ctx.locale, async () => newInstallation(guide.getSnapshot()))
     const unregister = inputTriggers.registerSource(source)
     return () => { unregister(); source.dispose() }
   }, 'reference-anything.client.update-menu')
+  /** Why a sync would only fail. Chats that were read before keep their sync row: opening the browser is enough for them. */
+  const missingConnection = (): 'platform' | 'setup' | undefined => {
+    const { settings: { enabledProviders, tokenAccounts }, health, stats, loading } = scope.getSnapshot()
+    if (loading) return undefined
+    if (enabledProviders.length === 0) return 'platform'
+    if (!health || enabledProviders.some(provider => tokenAccounts?.[provider as keyof typeof tokenAccounts])) return undefined
+    if (!health.version || !health.opencliCompatible) return 'setup'
+    const read = stats?.some(row => enabledProviders.includes(row.provider) && Boolean(row.lastSyncedAt))
+    return !read && health.extensionState === 'disconnected' ? 'setup' : undefined
+  }
   let sourceDisposers: Array<() => void> = []
   let appliedPicker: PickerSettings | undefined
   const registerSources = (picker: PickerSettings) => {
@@ -548,6 +568,8 @@ export function apply(ctx: ClientContext): void {
         health: () => scope.getSnapshot().health,
         healthCheck: () => ({ pending: quickHealthPending, error: quickHealthError }),
         sync: () => startSync(scope.getSnapshot().settings.enabledProviders, 'incremental'),
+        missing: missingConnection,
+        connect: () => { firstRun?.open('connect', missingConnection() === 'setup' ? scope.getSnapshot().settings.enabledProviders : []) },
         status: () => scope.getSnapshot().sync,
         lastSyncedAt: () => lastSyncFinishedAt ?? scope.getSnapshot().stats
           ?.map(row => row.lastSyncedAt).filter(Boolean)
@@ -751,20 +773,150 @@ export function apply(ctx: ClientContext): void {
     } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }) }
   }
   ctx.effect(() => () => { notices.dispose() }, 'reference-anything.client.settings-notice')
+  /** Start a job and follow it in the snapshot; rejects when it could not start. */
+  const beginSync = async (providers: ChatProvider[], mode: 'incremental' | 'full'): Promise<string> => {
+    if (!remote) throw new Error(t('menu.updateDisconnected'))
+    const jobId = currentJob = unwrap(await remote.syncStart({ providers, mode }))
+    const initial: SyncStatus = {
+      jobId, status: 'running', providers, completed: 0, total: 0,
+      providerProgress: providers.map(provider => ({ provider, phase: 'listing', completed: 0, total: 0 })),
+    }
+    scope.set({ ...scope.getSnapshot(), sync: initial, error: undefined, notice: undefined })
+    void activeConversationSource?.refreshCachedMenu()
+    pollFailures = 0
+    if (poll) clearInterval(poll); poll = setInterval(() => { void pollJob() }, 1_000)
+    return jobId
+  }
   const startSync = async (providers: ChatProvider[], mode: 'incremental' | 'full'): Promise<void> => {
     if (!remote) return
-    try {
-      currentJob = unwrap(await remote.syncStart({ providers, mode }))
-      const initial: SyncStatus = {
-        jobId: currentJob, status: 'running', providers, completed: 0, total: 0,
-        providerProgress: providers.map(provider => ({ provider, phase: 'listing', completed: 0, total: 0 })),
-      }
-      scope.set({ ...scope.getSnapshot(), sync: initial, error: undefined, notice: undefined })
-      void activeConversationSource?.refreshCachedMenu()
-      pollFailures = 0
-      if (poll) clearInterval(poll); poll = setInterval(() => { void pollJob() }, 1_000); await pollJob()
-    } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }) }
+    try { await beginSync(providers, mode); await pollJob() }
+    catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }) }
   }
+  /** Resolve with the first snapshot value `read` accepts. */
+  const settled = <V,>(read: (state: SettingsSnapshot) => { value: V } | undefined): Promise<V> => new Promise(resolve => {
+    let stop: (() => void) | undefined
+    let found = false
+    const look = () => {
+      const result = found ? undefined : read(scope.getSnapshot())
+      if (result) { found = true; stop?.(); resolve(result.value) }
+    }
+    stop = scope.subscribe(look)
+    look()
+    if (found) stop()
+  })
+  /** Run the setup steps with the operations of the mounted Host. */
+  const runSetup = (stage: (value: SetupStage) => void) => {
+    const activeRemote = remote
+    if (!activeRemote) throw new Error(t('menu.updateDisconnected'))
+    return runSetupSequence({
+      health: () => scope.getSnapshot().health,
+      refresh,
+      discoverOpenCli: async () => unwrap(await activeRemote.discoverOpenCli()),
+      selectOpenCli: async executable => {
+        const settings = scope.getSnapshot().settings
+        unwrap(await activeRemote.settingsUpdate({ ...settings, opencliPath: executable }))
+      },
+      installOpenCli: async () => { unwrap(await activeRemote.installOpenCli()) },
+      installAdapter: async () => { unwrap(await activeRemote.installAdapter()) },
+      restartDaemon: async () => { unwrap(await activeRemote.restartDaemon()) },
+      stage,
+    })
+  }
+  let lastChange: Promise<unknown> = Promise.resolve()
+  /** Edit the settings the Host has now, one edit after another, so two quick edits cannot undo each other. */
+  const changeSettings = (edit: (settings: SettingsRecord) => SettingsRecord): Promise<void> => {
+    const run = lastChange.then(async () => {
+      if (!remote) throw new Error(t('menu.updateDisconnected'))
+      const value = unwrap(await remote.settingsUpdate(edit(unwrap(await remote.settingsGet()))))
+      agentCatalogs.clear(); listCatalogs.clear(); menuQuery.clear(); conversationCatalogs.clear()
+      applySources?.(value.picker)
+      scope.set({ ...scope.getSnapshot(), settings: value })
+      void activeConversationSource?.refreshCachedMenu()
+    })
+    lastChange = run.catch(() => undefined)
+    return run
+  }
+  const connector = createChatConnector({
+    setup: async stage => {
+      const health = await runSetup(stage)
+      if (!health) throw new Error(scope.getSnapshot().error ?? t('settings.setupIncomplete'))
+      return health
+    },
+    probe: async () => {
+      if (!remote) return undefined
+      const health = unwrap(await remote.quickHealth(AbortSignal.timeout(15_000)))
+      scope.set({ ...scope.getSnapshot(), health })
+      return health
+    },
+    signIn: async provider => {
+      if (!remote) throw new Error(t('menu.updateDisconnected'))
+      const settings = unwrap(await remote.tokenConnect({ provider: provider as 'qwen' | 'qianwen' | 'doubao', disconnect: false }))
+      scope.set({ ...scope.getSnapshot(), settings })
+    },
+    sync: async (providers, progress) => {
+      // The panel follows one job at a time; let a running one finish first.
+      await settled(state => state.sync?.status === 'running' ? undefined : { value: undefined })
+      const jobId = await beginSync(providers, 'incremental')
+      void pollJob()
+      return settled(({ sync }) => {
+        if (sync?.jobId !== jobId) return { value: undefined }
+        progress(sync)
+        return sync.status === 'running' ? undefined : { value: sync }
+      })
+    },
+    enable: provider => changeSettings(settings => {
+      const picker = settings.picker ?? defaultPickerSettings()
+      return {
+        ...settings, enabledProviders: [...new Set([...settings.enabledProviders, provider])],
+        ...(picker.conversations.enabled ? {} : { picker: { ...picker, conversations: { ...picker.conversations, enabled: true } } }),
+      }
+    }),
+  })
+  type ComposerScope = ClientContext & { bail(subject: unknown, event: string, request: unknown): unknown }
+  const mainSession = (): { id: SessionId; scope: ComposerScope } | undefined => {
+    const row = Object.entries(sessions.list.getSnapshot().byId).find(([, value]) => ((value as { retainedBy?: { mainView?: number } }).retainedBy?.mainView ?? 0) > 0)
+    const actx = row && sessions.scope(row[0] as SessionId)
+    return actx ? { id: row[0] as SessionId, scope: actx as unknown as ComposerScope } : undefined
+  }
+  /** The composer on screen. Without a conversation DSH opens an empty one, as its own button does; without a project it cannot. */
+  const openComposer = async () => {
+    let found = mainSession()
+    if (!found) {
+      ctx.uiWorkspace.startSession()
+      for (let waited = 0; !found && waited < COMPOSER_WAIT_MS; waited += 50) { await delay(50); found = mainSession() }
+    }
+    if (!found) return undefined
+    const { scope: actx } = found
+    const draft = draftStoreOf(inputTriggers.sessionOf(actx))
+    return { openMenu: async () => {
+      await delay(50)
+      document.querySelector<HTMLElement>('[data-composer-input]')?.focus()
+      await delay(50)
+      const { text, draftRev } = draft.getSnapshot()
+      // Typing `@` is what opens the menu, so put it where typing would: after a space, and never twice.
+      const again = /(?:^|\s)@$/u.test(text)
+      const span = { start: again ? text.length - 1 : text.length, end: text.length, draftRev }
+      return actx.bail(actx, 'slash/input-insert-text', { text: again || text === '' || /\s$/u.test(text) ? '@' : ' @', span }) === true
+    } }
+  }
+  firstRun = createFirstRun({
+    t, state: scope, guide, connector, change: changeSettings, composer: openComposer,
+    agentsCounted: () => agentsCounted ?? refreshAgentStats(),
+  })
+  ctx.effect(() => () => { firstRun?.dispose() }, 'reference-anything.client.first-run')
+  // The host shows one onboarding step at a time, over an empty conversation only; ours comes after its own.
+  ctx.effect(() => {
+    let registered = false
+    const register = () => {
+      if (registered || !guideDue(guide.getSnapshot())) return
+      registered = true
+      ctx.slots.inject('settings.onboarding', () => ctx.slots.register({
+        name: 'settings.onboarding', id: 'reference-anything', order: 100, locale: REFERENCE_ANYTHING_NS,
+      }, firstRun!.Step))
+    }
+    register()
+    return guide.subscribe(register)
+  }, 'reference-anything.client.onboarding')
   const runOpenListOperation = async (state: 'downloading' | 'upgrade', call: () => ReturnType<ReferenceAnythingRemoteFace['openListInstall']>): Promise<void> => {
     const previous = scope.getSnapshot().openList
     scope.set({ ...scope.getSnapshot(), openList: { state, installed: previous?.installed ?? false, supportsRollback: previous?.supportsRollback ?? false, upgradeAvailable: previous?.upgradeAvailable ?? false, ...(previous?.newerVersion === undefined ? {} : { newerVersion: previous.newerVersion }), ...(previous?.mode === undefined ? {} : { mode: previous.mode }), ...(previous?.version === undefined ? {} : { version: previous.version }) } })
@@ -774,7 +926,9 @@ export function apply(ctx: ClientContext): void {
   const shownReleases = new Set<string>()
   const ReferenceSettings = (props: Parameters<typeof ConversationSettings>[0]) => createElement(ConversationSettings, {
     ...props,
-    releaseIntro: createElement(SettingsReleaseIntro, { useScope: props.useScope, shown: shownReleases, install: installPackageUpdate, t: props.t, locale: ctx.locale }),
+    // The settings panel is a dialog itself: close it first, so the guide is not opened underneath.
+    ...({ openGuide: () => { props.close(); firstRun?.open() } } as object),
+    releaseIntro: createElement(SettingsReleaseIntro, { useScope: props.useScope, shown: shownReleases, newInstallation: newInstallation(useSyncExternalStore(guide.subscribe, guide.getSnapshot)), install: installPackageUpdate, t: props.t, locale: ctx.locale }),
   })
   // Recommendation pills above the composer: recent outside conversations
   // whose titles match the draft. Sources follow their sub-plugins exactly as
@@ -904,20 +1058,7 @@ export function apply(ctx: ClientContext): void {
         if (!remote) return
         try {
           scope.set({ ...scope.getSnapshot(), error: undefined, notice: undefined, setupStep: 'checking' })
-          const activeRemote = remote
-          const health = await runSetupSequence({
-            health: () => scope.getSnapshot().health,
-            refresh,
-            discoverOpenCli: async () => unwrap(await activeRemote.discoverOpenCli()),
-            selectOpenCli: async executable => {
-              const settings = scope.getSnapshot().settings
-              unwrap(await activeRemote.settingsUpdate({ ...settings, opencliPath: executable }))
-            },
-            installOpenCli: async () => { unwrap(await activeRemote.installOpenCli()) },
-            installAdapter: async () => { unwrap(await activeRemote.installAdapter()) },
-            restartDaemon: async () => { unwrap(await activeRemote.restartDaemon()) },
-            stage: setSetupStep,
-          })
+          const health = await runSetup(setSetupStep)
           if (!health?.version || !health.opencliCompatible) throw new Error(t('settings.opencliStillUnavailable'))
           if (setupReady(health)) {
             notices.show(t('notice.setupComplete'), { error: undefined, setupStep: 'complete' })
@@ -985,15 +1126,6 @@ export function apply(ctx: ClientContext): void {
   }, ReferenceSettings))
 }
 
-function message(error: unknown): string { return error instanceof Error ? error.message : String(error) }
-
-
-
-
-
-
-
-
 const delay = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms) })
 
 /** Reject when a request gets no answer at all in time; a late answer is dropped. */
@@ -1003,4 +1135,13 @@ async function answered<T>(request: Promise<T>, timeoutMs: number): Promise<T> {
     return await Promise.race([request, new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { reject(new Error('DSH did not answer in time')) }, timeoutMs) })])
   } finally { clearTimeout(timer) }
 }
+
+function message(error: unknown): string { return error instanceof Error ? error.message : String(error) }
+
+
+
+
+
+
+
 

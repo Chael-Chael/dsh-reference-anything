@@ -6,6 +6,7 @@ import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import ReactMarkdown from 'react-markdown'
 import type { TranslateNS, LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import type { NewInstallation } from './guide-state.ts'
 import type { PackageUpdateResult, PackageUpdateStatus } from './remote.ts'
 import type { PickerMenuUpdater } from './menu-update.ts'
 import { releaseFeaturesFor } from './release-features.ts'
@@ -18,8 +19,8 @@ const DISMISSED_VERSION = 'dsh-reference-anything.dismissed-update'
 const DISMISSED_RELEASE = 'dsh-reference-anything.dismissed-release'
 const AUTO_SHOWN_RELEASE = 'dsh-reference-anything.auto-shown-release'
 
-export function SettingsReleaseIntro({ useScope, shown, install, t, locale }: {
-  useScope: SnapshotSelectorHook<SettingsSnapshot>; shown: Set<string>
+export function SettingsReleaseIntro({ useScope, shown, newInstallation = false, install, t, locale }: {
+  useScope: SnapshotSelectorHook<SettingsSnapshot>; shown: Set<string>; newInstallation?: NewInstallation
   install(): Promise<PackageUpdateResult>; t: T; locale?: ReleaseLocale
 }) {
   const update = useScope(state => state.update)
@@ -35,12 +36,15 @@ export function SettingsReleaseIntro({ useScope, shown, install, t, locale }: {
   }, [update])
   useEffect(() => {
     const version = update?.currentVersion
-    if (!update || !version || version === '0.0.0' || shown.has(version)) return
-    try { if (window.localStorage.getItem(AUTO_SHOWN_RELEASE) === version) return } catch { /* Retain session memory when storage is disabled. */ }
+    if (!update || !version || version === '0.0.0' || shown.has(version) || newInstallation === 'unknown') return
+    let seen: string | null = null
+    try { seen = window.localStorage.getItem(AUTO_SHOWN_RELEASE) } catch { /* Retain session memory when storage is disabled. */ }
+    if (seen === version) return
+    const first = newInstallation && seen === null && shown.size === 0
     shown.add(version)
-    openIntro()
+    if (!first) openIntro()
     try { window.localStorage.setItem(AUTO_SHOWN_RELEASE, version) } catch { /* Already remembered for this session. */ }
-  }, [update, shown, openIntro])
+  }, [update, shown, openIntro, newInstallation])
   return <>
     {update?.currentVersion && update.currentVersion !== '0.0.0' && <Button type="button" aria-haspopup="dialog" onClick={openIntro}>{t('settings.showReleaseIntro')}</Button>}
     {intro && <UpdateDialog key={intro.currentVersion} update={intro} install={install} t={t} locale={locale} close={() => setIntro(undefined)} />}
@@ -54,6 +58,7 @@ export function createUpdateSource(
   updateMenu: PickerMenuUpdater,
   t: T,
   locale?: ReleaseLocale,
+  newInstallation: () => Promise<NewInstallation> = async () => false,
 ): InputTriggerSource & { dispose(): void } {
   let dismissed: string | undefined
   try { dismissed = window.localStorage.getItem(DISMISSED_VERSION) ?? undefined } catch { /* Storage may be disabled. */ }
@@ -71,6 +76,12 @@ export function createUpdateSource(
       if (request.signal.aborted) return []
       latest = update
       if (!update) return []
+      const isNew = dismissedRelease === undefined ? await newInstallation() : false
+      if (request.signal.aborted) return []
+      if (isNew === true) {
+        dismissedRelease = update.currentVersion
+        try { window.localStorage.setItem(DISMISSED_RELEASE, update.currentVersion) } catch { /* Keep it for this session. */ }
+      }
       const current: PackageUpdateStatus = {
         ...update, latestVersion: update.currentVersion, updateAvailable: false,
         releaseNotes: update.currentReleaseNotes ?? (update.currentVersion === update.latestVersion ? update.releaseNotes : undefined),
@@ -78,7 +89,7 @@ export function createUpdateSource(
       }
       const rows = () => [
         ...(update.updateAvailable && update.latestVersion !== dismissed ? [update] : []),
-        ...(update.currentVersion && update.currentVersion !== '0.0.0' && update.currentVersion !== dismissedRelease ? [current] : []),
+        ...(isNew !== 'unknown' && update.currentVersion && update.currentVersion !== '0.0.0' && update.currentVersion !== dismissedRelease ? [current] : []),
       ].map(item => {
         const version = item.latestVersion
         const isUpdate = item.updateAvailable

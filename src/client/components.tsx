@@ -144,7 +144,7 @@ export const PAGE_SIZE = 20
  * presses Recheck.
  */
 const STATS_POLL_MS = 30_000
-const PROVIDER_LABEL: Record<ChatProvider, string> = {
+export const PROVIDER_LABEL: Record<ChatProvider, string> = {
   chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', deepseek: 'DeepSeek', grok: 'Grok', kimi: 'Kimi', qwen: 'Qwen', qianwen: '千问', doubao: '豆包',
 }
 const PICKER_SOURCES: ReadonlyArray<{ id: PickerSource; label: keyof typeof SOURCE_KEYS }> = [

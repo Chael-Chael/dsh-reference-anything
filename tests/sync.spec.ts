@@ -273,6 +273,8 @@ describe('auto-sync resilience', () => {
     expect(attempted).toEqual(['chatgpt', 'claude', 'gemini'])
     expect(manager.status(jobId)?.status).toBe('partial')
     expect(manager.status(jobId)?.error).toContain('claude')
+    expect(manager.status(jobId)?.providerProgress.map(row => [row.provider, row.phase, row.signedOut])).toEqual([
+      ['chatgpt', 'complete', undefined], ['claude', 'failed', true], ['gemini', 'complete', undefined]])
     expect(db.syncStates.get('gemini:scope-gemini')?.status).toBe('idle')
   })
 
