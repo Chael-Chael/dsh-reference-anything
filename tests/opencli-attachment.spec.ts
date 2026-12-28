@@ -1,10 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error The shipped OpenCLI adapter is JavaScript and intentionally has no declaration bundle.
 import { ATTACHMENT_SCRIPT, registerProvider } from '../opencli-plugin/common.js'
+import { removeTemp } from './helpers/temp.ts'
 
 type AttachmentResult = {
   ok: boolean
@@ -242,7 +243,7 @@ describe('OpenCLI attachment account authorization', () => {
       expect(page.evaluate).toHaveBeenCalledTimes(3)
       expect(page.closeTab).toHaveBeenCalledOnce()
     } finally {
-      await rm(directory, { recursive: true, force: true })
+      await removeTemp(directory)
     }
   })
 
@@ -267,7 +268,7 @@ describe('OpenCLI attachment account authorization', () => {
       await expect(readFile(output)).resolves.toEqual(marker)
       expect(page.closeTab).toHaveBeenCalledOnce()
     } finally {
-      await rm(directory, { recursive: true, force: true })
+      await removeTemp(directory)
     }
   })
 
@@ -295,7 +296,7 @@ describe('OpenCLI attachment account authorization', () => {
       await expect(readFile(output)).resolves.toEqual(marker)
       expect(page.closeTab).toHaveBeenCalledOnce()
     } finally {
-      await rm(directory, { recursive: true, force: true })
+      await removeTemp(directory)
     }
   })
 })

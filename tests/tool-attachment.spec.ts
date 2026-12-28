@@ -10,6 +10,7 @@ import ReferenceRuntime from '../src/index.ts'
 import * as tool from '../src/tool.ts'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { ReferenceRef, ReferenceSource } from '../src/types.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 const selectedWriteFault = vi.hoisted(() => ({
   mode: 'none' as 'none' | 'partial-fail' | 'pause-fail',
@@ -155,7 +156,7 @@ afterEach(async () => {
   selectedWriteFault.path = ''
   selectedWriteFault.gate = undefined
   selectedWriteFault.started = undefined
-  await Promise.all(testBases.splice(0).map(path => rm(path, { recursive: true, force: true })))
+  await Promise.all(testBases.splice(0).map(path => removeTemp(path)))
 })
 
 describe('reference file children', () => {

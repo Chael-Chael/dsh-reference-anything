@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { removeTemp } from './helpers/temp.ts'
 
 // Build first, then point this at an extracted official Desktop executable.
 const desktop = process.env.DSH_REFERENCE_DESKTOP_EXECUTABLE
@@ -41,7 +42,7 @@ describe.skipIf(!desktop)('official Desktop OpenCLI invocation', () => {
       })
       expect(JSON.parse(stdout)).toMatchObject([{ conversationId: id, text: 'desktop-read-ok' }])
     } finally {
-      await rm(root, { recursive: true, force: true })
+      await removeTemp(root)
     }
   })
 })

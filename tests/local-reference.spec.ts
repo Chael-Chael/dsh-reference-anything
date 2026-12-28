@@ -18,6 +18,7 @@ import { localIdForTarget, localReferencePlugin } from '../src/sources/local-age
 import { decodeLocalId, encodeLocalId, nameDefaultRoots, type LocalRoot } from '../src/sources/local-agent/ids.ts'
 import { readAllText, referenceBytes } from '../src/reference-source.ts'
 import { ALL_LOCAL_AGENTS } from '../src/wire.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 let mentionFiber: { dispose(): Promise<void> }
 let toolFiber: { dispose(): Promise<void> }
@@ -59,7 +60,7 @@ beforeEach(async () => {
   ctx.provide('llm', { resolveModelInfo: async () => ({ context: { contextWindow: 100000 } }) })
   agent = { session: Session.create(SessionId('local-test')), options: { provider: 'test', model: 'test' } } as Agent
 })
-afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+afterEach(async () => { await removeTemp(root) })
 
 const text = (result: { content: readonly { type: string; text?: string }[] }) => result.content.filter(row => row.type === 'text').map(row => row.text).join('\n')
 const grant = (value = id) => ctx.references.grantPlugin(String(agent.session.id), 'local', value)
@@ -263,7 +264,7 @@ it('retains path and identity guards and rejects symlink escapes', async () => {
     await expect(loadLocalReference(ctx, agent, { ...locator, sessionId: 'forged' })).rejects.toThrow()
     grant('codex:escape/other.jsonl#sample')
     expect(failure(await read({}, 'codex:escape/other.jsonl#sample')).code).toBe('UNAUTHORIZED')
-  } finally { await rm(outside, { recursive: true, force: true }) }
+  } finally { await removeTemp(outside) }
 })
 
 it('lists local ids by metadata, newest first, filters by agent and restarts when the listing changes', async () => {

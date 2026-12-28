@@ -7,6 +7,7 @@ import ReferenceRuntime from '../src/index.ts'
 import * as cloudDrive from '../src/sources/cloud-drive/index.ts'
 import { DRIVE_PROVIDERS } from '../src/sources/cloud-drive/registry.ts'
 import type { DriveEntry, DriveProvider, DriveReadResult } from '../src/sources/cloud-drive/types.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 const original = DRIVE_PROVIDERS.openlist
 afterEach(() => { DRIVE_PROVIDERS.openlist = original })
@@ -218,7 +219,7 @@ describe('cloud drive download directory', () => {
         await rm(existing, { recursive: true })
         await ctx.referenceCloudDrive.updatePreferences({ downloadDirectory: existing, enabledMounts: ['/'] })
         expect(ctx.referenceCloudDrive.preferences.get().enabledMounts).toEqual(['/'])
-      } finally { await rm(existing, { recursive: true, force: true }) }
+      } finally { await removeTemp(existing) }
     } finally { await dispose() }
   })
 })

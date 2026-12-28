@@ -14,6 +14,7 @@ export default defineConfig({
     // `.tsx` too: the settings panel's own tests render React.
     include: ['tests/**/*.spec.ts', 'tests/**/*.spec.tsx', 'tests/**/*.spec.mjs'],
     environment: 'node',
+    globalSetup: ['tests/global-setup.ts'],
     server: {
       // The official primitives ship CSS-module imports from their published
       // package. Inline them so Node-based component tests use the same
