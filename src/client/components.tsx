@@ -11,6 +11,7 @@ import { AgentLogo, KUBAI_COLOR_PRESETS, PickerSourceLogo, ProviderLogo } from '
 import { type REFERENCE_ANYTHING_NS } from './locale.ts'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import { openCliStateDetail, daemonStateDetail, adapterStateDetail, extensionStateDetail, OPENCLI_EXTENSION_STORE_URL, OPENCLI_RELEASES_URL, openExtensionStore, setupReady, type SetupStage } from './health.ts'
+import { REFERENCE_ANYTHING_LOGO } from './logo.ts'
 import { HOST_GROUPS, hostSourceLoaded } from './source-registry.ts'
 
 /** Current query/filter/page of the "Manage synced conversations" list, plus its last fetched page. */
@@ -23,7 +24,7 @@ export interface SettingsInjected {
   tokenConnect?(provider: 'deepseek' | 'kimi' | 'qwen' | 'qianwen' | 'doubao', disconnect: boolean): Promise<void>
   cancel(): Promise<void>
   refresh(): Promise<void>
-  refreshOpenList?(): Promise<void>
+  refreshOpenList?(polling?: boolean): Promise<void>
   quickRefreshOnOpen?(): Promise<void>
   setupAll(extensionPageOpened: boolean): Promise<void>
   discoverOpenCli(): Promise<void>
@@ -167,7 +168,6 @@ function SourceAliasIcon({ source, keyName }: { source: PickerSource; keyName: s
   if (source === 'agents' && ALL_LOCAL_AGENTS.includes(keyName as LocalAgent)) return <AgentLogo agent={keyName as LocalAgent} />
   return <PickerSourceLogo kind="drive" />
 }
-const REFERENCE_ANYTHING_LOGO = '__REFERENCE_ANYTHING_LOGO_DATA_URI__'
 const GITHUB_REPOSITORY_URL = 'https://github.com/Chael-Chael/dsh-reference-anything'
 export function ConversationSettings({ useScope, save, sync, tokenConnect, cancel, refresh, refreshOpenList = async () => undefined, quickRefreshOnOpen, setupAll, discoverOpenCli, installOpenCli, useProfile, install, restartDaemon, checkUpdate, installUpdate, refreshChatImport, upgradeChatImport, browse, deleteConversation, clearProvider, clearRemoteMissing, clearOldAccounts, refreshStats, openListInstall = async () => undefined, openListUpgrade = async () => undefined, openListConnectExternal = async () => undefined, openListDisconnect = async () => undefined, openListCreateMount = async () => undefined, openListDisableMount = async () => undefined, openListRemoveMount = async () => undefined, openListReindex = async () => ({ supported: false }), pickCloudDriveDownloadDirectory, pickAgentDirectory, openCloudDriveDownloadDirectory, setGroupPlugin, registeredGroups, writeSource, close, releaseIntro, t }: SettingsProps) {
   const state = useScope(value => value)
@@ -552,7 +552,7 @@ export function SyncProgress({ sync, t }: { sync: SyncStatus; t: T }) {
 
 /** A separate, read-only-with-respect-to-drive-files OpenList control plane. */
 export function CloudDrives({ state, save, pickDownloadDirectory, openDownloadDirectory, refreshOpenList, install, upgrade, connect, disconnect, createMount, disableMount, removeMount, reindexMount, t }: {
-  state: SettingsSnapshot; refreshOpenList(): Promise<void>; install(): Promise<void>; upgrade(rollback?: boolean): Promise<void>
+  state: SettingsSnapshot; refreshOpenList(polling?: boolean): Promise<void>; install(): Promise<void>; upgrade(rollback?: boolean): Promise<void>
   save(value: SettingsRecord): Promise<boolean | void>; pickDownloadDirectory?(): Promise<string | null>; openDownloadDirectory?(): Promise<void>
   connect(input: { endpoint: string; username?: string; password?: string; token?: string }): Promise<void>; disconnect(): Promise<void>
   createMount(input: { id?: string; mountPath: string; driver: string; addition: Record<string, unknown> }): Promise<void>; disableMount(id: string, disabled?: boolean): Promise<void>; removeMount(id: string): Promise<void>; reindexMount(id: string): Promise<{ supported: boolean; reason?: string }>; t: T
@@ -617,7 +617,7 @@ export function CloudDrives({ state, save, pickDownloadDirectory, openDownloadDi
   }, [status?.mode])
   useEffect(() => {
     if (!state.openListMounts?.some(mount => mount.indexStatus === 'running')) return
-    const timer = setInterval(() => { void refreshOpenList() }, 2_000)
+    const timer = setInterval(() => { void refreshOpenList(true) }, 2_000)
     return () => clearInterval(timer)
   }, [state.openListMounts, refreshOpenList])
   const act = (action: () => Promise<void>, operation?: OpenListStatus['state']) => { if (busy) return; setBusy(true); setOptimisticState(operation); void action().catch(() => undefined).finally(() => { setBusy(false); setOptimisticState(undefined) }) }

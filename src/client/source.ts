@@ -432,55 +432,93 @@ export function createFileSource(
   return withDisplayPolicy(source, options, t)
 }
 
+/** Cold sessions read from the Host at once. */
+const HYDRATE_BATCH = 4
+
 export function createSessionSource(
   search: (sessionId: SessionId, query: string, signal: AbortSignal) => Promise<readonly SessionReferenceMentionCandidate[]>,
   t: T = fallback,
   options: PickerSourceOptions = { ...DEFAULT_SOURCE_OPTIONS, order: 20 },
   sessions?: Pick<ISessions, 'list'> & Partial<Pick<ISessions, 'refreshProjections'>>,
 ): RefreshablePickerSource {
+  const projectionsOf = (id: SessionId) => {
+    const snapshot = sessions?.list.getSnapshot()
+    return snapshot?.projectionsBySession?.[id]?.values ?? snapshot?.byId[id]?.projectionValues
+  }
+  const isCold = (id: SessionId): boolean => {
+    const snapshot = sessions?.list.getSnapshot()
+    return snapshot?.byId[id]?.projectionValues?.sessionListMetadata === undefined
+      && snapshot?.projectionsBySession?.[id]?.state !== 'ready'
+  }
+  const isBlank = (id: SessionId): boolean =>
+    (projectionsOf(id)?.sessionListMetadata?.blank ?? sessions?.list.getSnapshot().byId[id]?.blank) === true
+  const isChild = (id: SessionId, parent: SessionId): boolean => {
+    const summary = sessions?.list.getSnapshot().byId[id]
+    return summary?.origin === 'subagent' && summary.parentId === parent
+  }
+  const hydrate = (ids: readonly SessionId[]) => Promise.all(ids.map(id => sessions!.refreshProjections!(id)))
+  // Rows below the visible ones, read four at a time by one runner however many menus ask.
+  const waiting = new Set<SessionId>()
+  let draining = false
+  const hydrateLater = async (ids: readonly SessionId[]): Promise<void> => {
+    for (const id of ids) waiting.add(id)
+    if (draining) return
+    draining = true
+    let learned = false
+    try {
+      while (waiting.size > 0) {
+        const batch = [...waiting].slice(0, HYDRATE_BATCH)
+        for (const id of batch) waiting.delete(id)
+        await hydrate(batch).catch(() => undefined)
+        learned ||= batch.some(id => !isCold(id))
+      }
+    } finally { draining = false }
+    // Rows that cannot be read stay cold; republishing for them alone would never end.
+    if (learned) await published.refreshCachedMenu({ refetch: true })
+  }
   const source: InputTriggerSource = {
     trigger: '@', name: SESSION_SOURCE, order: options.order, showGroupTitle: false,
     async candidates(session, { query, quoted, signal }) {
       if (quoted === true) return []
       const scoped = scopedQuery(query, 'sessions', options.shortcut, options.shortcuts, options.prefixOnly)
       if (scoped === undefined) return []
-      const rows = await search(session.sessionId, scoped, signal)
+      const found = await search(session.sessionId, scoped, signal)
+      const child = new Set(found.filter(row => isChild(row.sessionId, session.sessionId)))
+      const rows = [...found.filter(row => child.has(row)), ...found.filter(row => !child.has(row))]
       // The host lists cold sessions before it knows their blank/title projections.
       // Reuse its connection-scoped read cache; never activate an Agent to inspect it.
+      // Wait only for the rows on screen plus one "show more" step; the rest follow behind the menu.
       if (sessions?.refreshProjections) {
-        const cold = rows.filter(row => {
-          const snapshot = sessions.list.getSnapshot()
-          return snapshot.byId[row.sessionId]?.projectionValues?.sessionListMetadata === undefined
-            && snapshot.projectionsBySession?.[row.sessionId]?.state !== 'ready'
-        })
-        for (let offset = 0; offset < cold.length; offset += 4) {
+        const needed = options.displayMode === 'native-scroll' ? Infinity : options.limit + DISPLAY_EXPANSION_STEP
+        const cold = rows.filter(row => isCold(row.sessionId))
+        while (cold.length > 0) {
           signal.throwIfAborted()
-          await Promise.all(cold.slice(offset, offset + 4).map(row => sessions.refreshProjections!(row.sessionId)))
+          const settled = rows.slice(0, rows.indexOf(cold[0]!)).filter(row => !isBlank(row.sessionId)).length
+          if (settled >= needed) break
+          await hydrate(cold.splice(0, HYDRATE_BATCH).map(row => row.sessionId))
         }
+        signal.throwIfAborted()
+        if (cold.length > 0) void hydrateLater(cold.map(row => row.sessionId))
       }
       signal.throwIfAborted()
       const snapshot = sessions?.list.getSnapshot()
       return rows.flatMap(row => {
         const summary = snapshot?.byId[row.sessionId]
-        const projections = snapshot?.projectionsBySession?.[row.sessionId]?.values ?? summary?.projectionValues
+        const projections = projectionsOf(row.sessionId)
         const metadata = projections?.sessionListMetadata
-        if ((metadata?.blank ?? summary?.blank) === true) return []
-        const child = summary?.origin === 'subagent' && summary.parentId === session.sessionId
+        if (isBlank(row.sessionId)) return []
         const officialLabel = row.displayTitle ?? row.label
         const label = officialLabel === row.sessionId
           ? projections?.subagent?.label ?? summary?.title ?? officialLabel
           : officialLabel
-        return {
-          child,
-          candidate: {
-            name: label,
-            section: t(child ? 'source.subagents' : 'source.sessions'),
-            description: [row.cwd, new Date(Math.max(metadata?.lastPromptAt ?? 0, summary?.updatedAt ?? row.createdAt)).toLocaleString()].filter(Boolean).join(' · '),
-            icon: candidateIcon('session'),
-            value: encodeCandidate({ kind: 'session', label, mention: row.mention }),
-          },
-        }
-      }).sort((a, b) => Number(b.child) - Number(a.child)).map(item => item.candidate)
+        return [{
+          name: label,
+          section: t(child.has(row) ? 'source.subagents' : 'source.sessions'),
+          description: [row.cwd, new Date(Math.max(metadata?.lastPromptAt ?? 0, summary?.updatedAt ?? row.createdAt)).toLocaleString()].filter(Boolean).join(' · '),
+          icon: candidateIcon('session'),
+          value: encodeCandidate({ kind: 'session', label, mention: row.mention }),
+        }]
+      })
     },
     onPick({ candidate }) {
       const value = decodeCandidate(candidate.value)
@@ -497,7 +535,8 @@ export function createSessionSource(
     },
     codec: { clipboardText: ref => ref, serialize: ref => Promise.resolve(ref) },
   }
-  return withDisplayPolicy(source, options, t)
+  const published = withDisplayPolicy(source, options, t)
+  return published
 }
 
 /**
@@ -1177,12 +1216,21 @@ export function scopedQuery(value: string, scope: SourceScope, shortcut?: string
   return matchesScope(requested) ? (match[2] ?? '').trim() : undefined
 }
 
+/** One formatter for a menu's rows: building one costs more than formatting a hundred dates. */
+let rowDates: { format: Intl.DateTimeFormat; at: number } | undefined
+
 function formatDate(value: string, t: T): string {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? t('conversation.unknownDate') : date.toLocaleString(undefined, {
-    year: 'numeric', month: 'numeric', day: 'numeric',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  })
+  if (Number.isNaN(date.getTime())) return t('conversation.unknownDate')
+  // A formatter keeps the time zone it was built in; renew it so a changed system zone shows up.
+  const now = Date.now()
+  if (rowDates === undefined || Math.abs(now - rowDates.at) > 60_000) {
+    rowDates = { at: now, format: new Intl.DateTimeFormat(undefined, {
+      year: 'numeric', month: 'numeric', day: 'numeric',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }) }
+  }
+  return rowDates.format.format(date)
 }
 
 const fallback: T = (key, params) => {
