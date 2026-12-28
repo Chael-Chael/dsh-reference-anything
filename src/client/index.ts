@@ -47,6 +47,8 @@ const AGENT_CATALOG_TTL_MS = 15_000
 const GROUP_CATALOG_TTL_MS = 15_000
 const CONVERSATION_CATALOG_TTL_MS = 15_000
 const LIST_CATALOG_TTL_MS = 10_000
+/** Consecutive unanswered progress queries, one per second, before a sync counts as lost. */
+const POLL_FAILURE_LIMIT = 5
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -78,6 +80,7 @@ export function apply(ctx: ClientContext): void {
   let currentJob = ''
   let lastSyncFinishedAt: string | undefined
   let poll: ReturnType<typeof setInterval> | undefined
+  let pollFailures = 0
   let activeConversationSource: RefreshablePickerSource | undefined
   let activeDriveSource: RefreshablePickerSource | undefined
   let refreshGeneration = 0
@@ -341,26 +344,41 @@ export function apply(ctx: ClientContext): void {
   }
   const pollJob = async (): Promise<void> => {
     if (!remote || !currentJob) return
+    const jobId = currentJob
+    let status: SyncStatus | undefined
     try {
-      const status = unwrap(await remote.syncStatus({ jobId: currentJob }))
-      if (status) {
-        scope.set({ ...scope.getSnapshot(), sync: status })
+      status = unwrap(await remote.syncStatus({ jobId }))
+    } catch (error) {
+      if (jobId !== currentJob || !poll) return
+      // One lost reply does not end the sync. Give up only when progress stays
+      // unreachable, and then drop the job so its button can be used again.
+      if (++pollFailures < POLL_FAILURE_LIMIT) { scope.set({ ...scope.getSnapshot(), error: message(error) }); return }
+      clearInterval(poll); poll = undefined
+      scope.set({ ...scope.getSnapshot(), sync: undefined, error: message(error) })
+      void activeConversationSource?.refreshCachedMenu()
+      return
+    }
+    // A slow reply for an earlier job, or one that already finished.
+    if (jobId !== currentJob || !poll) return
+    const recovered = pollFailures > 0
+    pollFailures = 0
+    try {
+      const before = scope.getSnapshot()
+      if (recovered || JSON.stringify(status) !== JSON.stringify(before.sync)) {
+        scope.set({ ...before, sync: status, ...(recovered ? { error: undefined } : {}) })
         void activeConversationSource?.refreshCachedMenu()
       }
       if (!status || status.status !== 'running') {
         if (status) lastSyncFinishedAt = new Date().toISOString()
         conversationCatalogs.clear()
-        if (poll) clearInterval(poll)
+        clearInterval(poll)
         poll = undefined
         await refreshLocal()
         const current = scope.getSnapshot().browse
         if (current) await browse(current.query, current.provider, current.offset)
         await activeConversationSource?.refreshCachedMenu({ refetch: true })
       }
-    } catch (error) {
-      if (poll) clearInterval(poll); poll = undefined
-      scope.set({ ...scope.getSnapshot(), error: message(error) })
-    }
+    } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }) }
   }
 
   /** Read the Host's startup update check without delaying local settings. */
@@ -724,6 +742,7 @@ export function apply(ctx: ClientContext): void {
       }
       scope.set({ ...scope.getSnapshot(), sync: initial, error: undefined, notice: undefined })
       void activeConversationSource?.refreshCachedMenu()
+      pollFailures = 0
       if (poll) clearInterval(poll); poll = setInterval(() => { void pollJob() }, 1_000); await pollJob()
     } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }) }
   }
