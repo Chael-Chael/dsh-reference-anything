@@ -412,6 +412,22 @@ describe('native @ sources', () => {
     expect(search).toHaveBeenCalledTimes(2)
   })
 
+  it('formats every row date with one formatter, in the same text as before', async () => {
+    const dates = Array.from({ length: 50 }, (_, index) => new Date(1_700_000_000_000 + index * 77_000_000).toISOString())
+    const built = vi.spyOn(Intl, 'DateTimeFormat')
+    const perRow = vi.spyOn(Date.prototype, 'toLocaleString')
+    const source = createConversationSource(async () => dates.map((updatedAt, index) => searchRow({ uriId: String(index), title: `Row ${index}`, updatedAt })),
+      undefined, options({ limit: 50 }))
+    const candidates = await source.candidates(session, request('row'))
+    expect(built.mock.calls.length).toBeLessThanOrEqual(1)
+    expect(perRow).not.toHaveBeenCalled()
+    built.mockRestore(); perRow.mockRestore()
+    const text = new Date(dates[7]!).toLocaleString(undefined, {
+      year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    })
+    expect(candidates[7]!.description).toContain(text)
+  })
+
   it('keeps Commands and Skills in @ while returning native slash text', async () => {
     const commands = createCommandSource(async () => [{ name: 'plan', description: 'Plan mode' }, { name: 'doctor', description: 'Check health' }])
     const command = (await commands.candidates(session, request('pla')))[0]!

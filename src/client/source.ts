@@ -1216,12 +1216,21 @@ export function scopedQuery(value: string, scope: SourceScope, shortcut?: string
   return matchesScope(requested) ? (match[2] ?? '').trim() : undefined
 }
 
+/** One formatter for a menu's rows: building one costs more than formatting a hundred dates. */
+let rowDates: { format: Intl.DateTimeFormat; at: number } | undefined
+
 function formatDate(value: string, t: T): string {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? t('conversation.unknownDate') : date.toLocaleString(undefined, {
-    year: 'numeric', month: 'numeric', day: 'numeric',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  })
+  if (Number.isNaN(date.getTime())) return t('conversation.unknownDate')
+  // A formatter keeps the time zone it was built in; renew it so a changed system zone shows up.
+  const now = Date.now()
+  if (rowDates === undefined || Math.abs(now - rowDates.at) > 60_000) {
+    rowDates = { at: now, format: new Intl.DateTimeFormat(undefined, {
+      year: 'numeric', month: 'numeric', day: 'numeric',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }) }
+  }
+  return rowDates.format.format(date)
 }
 
 const fallback: T = (key, params) => {
