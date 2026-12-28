@@ -64,7 +64,7 @@ import { sliceTurns } from '../../window.ts'
 import { chatImportReference, chatImportTarget, readChatImport } from '../../chat-import-reader.ts'
 import { scanFormat, discoverySchema, agentKind } from '../../chat-import-discovery.ts'
 import { LOCAL_REFERENCE_SOURCE } from '../../local-locator.ts'
-import { ConversationAvailability } from '../../conversation-availability.ts'
+import { ConversationAvailability, type AvailabilityPass } from '../../conversation-availability.ts'
 import { ALL_LOCAL_AGENTS, LOCAL_AGENT_LABEL, type LocalAgent } from '../../wire.ts'
 import type {} from '../../index.ts'
 import { memorySettings, type SourceSettingsHandle } from '../../settings.ts'
@@ -467,10 +467,11 @@ export class LocalAgentService extends Service implements ReferenceSource {
   /** Rows with a readable body, in order; each check stats the transcript, so a batch runs at once. */
   private async visibleRows<T extends { format: string; sourcePath: string; sessionId: string }>(rows: readonly T[], signal?: AbortSignal): Promise<T[]> {
     const kept: T[] = []
+    const pass: AvailabilityPass = new Map()
     for (let offset = 0; offset < rows.length; offset += AVAILABILITY_BATCH) {
       signal?.throwIfAborted()
       const batch = rows.slice(offset, offset + AVAILABILITY_BATCH)
-      const visible = await Promise.all(batch.map(row => this.conversationAvailability.visible({ format: row.format, path: row.sourcePath, sessionId: row.sessionId })))
+      const visible = await Promise.all(batch.map(row => this.conversationAvailability.visible({ format: row.format, path: row.sourcePath, sessionId: row.sessionId }, pass)))
       kept.push(...batch.filter((_row, index) => visible[index]))
     }
     return kept
