@@ -114,6 +114,68 @@ it('unlocks the sync button when progress stays unreachable or the Host forgot t
   expect(forgotten.state().sync).toBeUndefined()
 })
 
+it('keeps the system temp directory when statistics or storage are read again', async () => {
+  let conversations = 3
+  const host = await mount({ stats: () => ok([{ ...STATS, conversations }]) })
+  expect(host.state().storage?.systemTempDirectory).toBe('/tmp')
+  conversations = 4
+  await host.panel.refreshStats()
+  expect(host.state().storage?.systemTempDirectory).toBe('/tmp')
+  const before = host.count('storageStats')
+  conversations = 0
+  await host.panel.clearProvider('chatgpt')
+  expect(host.state().storage?.systemTempDirectory).toBe('/tmp')
+  expect(host.count('storageStats') - before).toBe(1)
+})
+
+it('does not re-render the panel for a statistics poll that found nothing new', async () => {
+  const host = await mount()
+  const rendered = vi.fn()
+  host.panel.hooks.scope.subscribe(rendered)
+  await host.panel.refreshStats()
+  expect(rendered).not.toHaveBeenCalled()
+})
+
+it('reads settings and statistics together, so saved @ settings apply one round trip sooner', async () => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const order: string[] = []
+  const mounted = mount({
+    settingsGet: async () => { order.push('settings'); await gate; return ok(settings) },
+    stats: async () => { order.push('stats'); return ok([STATS]) },
+  })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const beforeSettingsAnswered = [...order]
+  release()
+  await mounted
+  expect(beforeSettingsAnswered).toEqual(['settings', 'stats'])
+})
+
+it('lists browser profiles beside the health probe, and again only when the probe started the daemon', async () => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let known: unknown[] = [{ id: 'p', connected: true, isDefault: true }]
+  const host = await mount({
+    health: async () => { await gate; return ok({ version: '2.0.3', daemonRunning: true }) },
+    profiles: () => ok(known),
+  })
+  const first = host.panel.refresh()
+  await new Promise(resolve => setTimeout(resolve))
+  expect(host.count('profiles')).toBe(1)
+  release()
+  await first
+  expect(host.count('profiles')).toBe(1)
+  expect(host.state().profiles).toHaveLength(1)
+  // The doctor probe can start the daemon: an empty list read beside it is not the answer.
+  known = []
+  const second = host.panel.refresh()
+  await vi.waitFor(() => expect(host.count('profiles')).toBe(2))
+  known = [{ id: 'late', connected: true, isDefault: true }]
+  await second
+  expect(host.count('profiles')).toBe(3)
+  expect(host.state().profiles).toMatchObject([{ id: 'late' }])
+})
+
 it('polls an indexing drive with mounts and status only', async () => {
   const host = await mount({
     openListStatus: () => ok({ state: 'running', installed: true, mode: 'managed' }),

@@ -180,20 +180,26 @@ export function apply(ctx: ClientContext): void {
     const base = mirror.ok ? mirror.value : { bytes: 0, conversations: 0, remoteMissing: 0, oldAccountConversations: 0 }
     return { ...base, ...(drive.ok ? { systemTempDirectory: drive.value.systemTempDirectory } : {}) }
   }
+  /** Undefined when the figures could not be read; callers keep the last known ones. */
+  const loadStats = async () => {
+    try { return remote && unwrap(await remote.stats()) } catch { return undefined }
+  }
+  /** Undefined when profiles could not be listed; bridge health reports that failure. */
+  const loadProfiles = async () => {
+    try { return remote && unwrap(await remote.profiles()) } catch { return undefined }
+  }
   /** Refresh settings and local mirror figures without starting OpenCLI. */
   const refreshLocal = async (): Promise<void> => {
     if (!remote) return
     const generation = ++refreshGeneration
     try {
-      const [settings, storageResult] = await Promise.all([remote.settingsGet(), loadStorage(), refreshLoadedSources()])
-      let stats = scope.getSnapshot().stats
-      let statsUnavailable = false
-      try { stats = unwrap(await remote.stats()) } catch { statsUnavailable = true }
+      const [settings, storageResult, freshStats] = await Promise.all([remote.settingsGet(), loadStorage(), loadStats(), refreshLoadedSources()])
       if (generation !== refreshGeneration) return
+      const stats = freshStats ?? scope.getSnapshot().stats
       const currentSettings = unwrap(settings)
       applySources?.(currentSettings.picker)
       scope.set({ ...scope.getSnapshot(), settings: currentSettings, stats, storage: storageResult,
-        error: statsUnavailable && !stats && webChatLoaded ? 'Local conversation statistics are unavailable until the DSH host is restarted.' : undefined, loading: false })
+        error: !stats && webChatLoaded ? 'Local conversation statistics are unavailable until the DSH host is restarted.' : undefined, loading: false })
       void activeConversationSource?.refreshCachedMenu()
       void refreshOpenList()
       void refreshAgentStats()
@@ -209,19 +215,18 @@ export function apply(ctx: ClientContext): void {
     scope.set({ ...scope.getSnapshot(), loading: true })
     try {
       const webChatOn = hostSourceLoaded(HOST_GROUPS.conversations!.source, scope.getSnapshot().loadedSources)
-      const [settings, health, storageResult] = await Promise.all([remote.settingsGet(), webChatOn ? remote.health() : Promise.resolve({ ok: false as const, error: { code: 'SOURCE_UNAVAILABLE', message: '' } }), loadStorage()])
+      const [settings, health, storageResult, freshStats, listed] = await Promise.all([remote.settingsGet(), webChatOn ? remote.health() : Promise.resolve({ ok: false as const, error: { code: 'SOURCE_UNAVAILABLE', message: '' } }), loadStorage(), loadStats(), loadProfiles()])
       // A failed probe is an error only while the Web-chat source is loaded.
       if (!health.ok && webChatLoaded) unwrap(health)
-      let profiles = scope.getSnapshot().profiles
-      try { profiles = unwrap(await remote.profiles()) } catch { /* Profile discovery failure is represented by bridge health. */ }
-      let stats = scope.getSnapshot().stats
-      let statsUnavailable = false
-      try { stats = unwrap(await remote.stats()) } catch { statsUnavailable = true }
+      // The health probe can start the daemon, which a list read beside it may have missed.
+      const missed = health.ok && health.value.daemonRunning && !listed?.some(profile => profile.connected)
+      const profiles = (missed ? await loadProfiles() : undefined) ?? listed ?? scope.getSnapshot().profiles
       if (generation !== refreshGeneration) return
+      const stats = freshStats ?? scope.getSnapshot().stats
       const currentSettings = unwrap(settings)
       applySources?.(currentSettings.picker)
       scope.set({ ...scope.getSnapshot(), settings: currentSettings, health: health.ok ? health.value : scope.getSnapshot().health, profiles, stats, storage: storageResult,
-        error: statsUnavailable && !stats ? 'Local conversation statistics are unavailable until the DSH host is restarted.' : undefined, loading: false })
+        error: !stats ? 'Local conversation statistics are unavailable until the DSH host is restarted.' : undefined, loading: false })
       quickHealthError = undefined
       quickHealthCheckedAt = Date.now()
       fullHealthCheckedAt = quickHealthCheckedAt
@@ -316,17 +321,16 @@ export function apply(ctx: ClientContext): void {
   const agentSearch = createSearchDebounce<AgentCandidate>('agents')
   const driveSearch = createSearchDebounce<DriveCandidate>('drives')
   const refreshStats = async (): Promise<void> => {
+    const stats = await loadStats()
+    // An unchanged poll must not touch the store: every write re-renders the whole panel.
+    if (!stats || JSON.stringify(stats) === JSON.stringify(scope.getSnapshot().stats)) return
+    try { await refreshStorage(stats) } catch { /* keep showing the last known statistics */ }
+  }
+  /** The mirror Remote does not know the drive's temp directory; keep the one already read. */
+  const refreshStorage = async (stats = scope.getSnapshot().stats): Promise<void> => {
     if (!remote) return
-    try {
-      const previous = scope.getSnapshot().stats
-      const stats = unwrap(await remote.stats())
-      const changed = !previous || stats.length !== previous.length || stats.some((row, index) => {
-        const before = previous[index]
-        return !before || row.provider !== before.provider || row.conversations !== before.conversations || row.lastSyncedAt !== before.lastSyncedAt
-      })
-      const storage = changed ? unwrap(await remote.storageStats()) : scope.getSnapshot().storage
-      scope.set({ ...scope.getSnapshot(), stats, storage })
-    } catch { /* keep showing the last known statistics */ }
+    const storage = unwrap(await remote.storageStats())
+    scope.set({ ...scope.getSnapshot(), stats, storage: { ...scope.getSnapshot().storage, ...storage } })
   }
   const browse = async (query: string, provider: ChatProvider | undefined, offset: number): Promise<void> => {
     if (!remote) return
@@ -656,16 +660,12 @@ export function apply(ctx: ClientContext): void {
     })
     return disposers
   }
-  const refreshStorage = async (): Promise<void> => {
-    if (!remote) return
-    scope.set({ ...scope.getSnapshot(), storage: unwrap(await remote.storageStats()) })
-  }
   const clearProvider = async (provider: ChatProvider): Promise<void> => {
     if (!remote) return
     try {
       const count = unwrap(await remote.clearProvider({ provider }))
       conversationCatalogs.clear()
-      await Promise.all([refreshStats(), refreshStorage()])
+      await refreshStorage(await loadStats())
       const current = scope.getSnapshot().browse
       if (current) await browse(current.query, current.provider, 0)
       notices.show(t('notice.cleared', { count }), { error: undefined })
@@ -717,7 +717,7 @@ export function apply(ctx: ClientContext): void {
     try {
       const count = unwrap(await remote.clearRemoteMissing())
       conversationCatalogs.clear()
-      await Promise.all([refreshStats(), refreshStorage()])
+      await refreshStorage(await loadStats())
       const current = scope.getSnapshot().browse
       if (current) await browse(current.query, current.provider, 0)
       notices.show(t('notice.cleared', { count }), { error: undefined })
@@ -728,7 +728,7 @@ export function apply(ctx: ClientContext): void {
     try {
       const count = unwrap(await remote.clearOldAccounts())
       conversationCatalogs.clear()
-      await Promise.all([refreshStats(), refreshStorage()])
+      await refreshStorage(await loadStats())
       const current = scope.getSnapshot().browse
       if (current) await browse(current.query, current.provider, 0)
       notices.show(t('notice.cleared', { count }), { error: undefined })
