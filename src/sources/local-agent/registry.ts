@@ -1,107 +1,71 @@
 /**
- * Which transcript formats this package can read, and where they live.
- *
- * One place to add a format: an adapter registered here becomes visible to
- * discovery, to reading, and to the `@` menu without any other file learning
- * its name.
+ * The Agents a deployment may name in its config, and where each keeps its
+ * history. Finding and parsing the conversations is the bundled scanner's job;
+ * these locations add to its own, and are part of what a read may open.
  *
  * @module dsh-reference-anything/local-agent/registry
  */
 
-import { claudeCodeAdapter } from './adapters/claude-code.ts'
-import { codexAdapter } from './adapters/codex.ts'
-import { cursorAdapter } from './adapters/cursor.ts'
-import { geminiCliAdapter } from './adapters/gemini-cli.ts'
-import { grokbuildAdapter } from './adapters/grokbuild.ts'
-import { hermesAdapter } from './adapters/hermes.ts'
-import { kimiAdapter } from './adapters/kimi.ts'
-import { mimocodeAdapter, opencodeAdapter } from './adapters/opencode.ts'
-import { openclawAdapter } from './adapters/openclaw.ts'
-import { piAdapter } from './adapters/pi.ts'
-import { qoderAdapter } from './adapters/qoder.ts'
-import { reasonixAdapter } from './adapters/reasonix.ts'
-import { zcodeAdapter } from './adapters/zcode.ts'
-import type { AgentAdapter, AgentKind, QueryAdapter, TranscriptAdapter } from './types.ts'
-import { isQueryAdapter } from './types.ts'
 import { isAbsoluteLocalPath, joinLocalPath, normalizeLocalPath } from './path.ts'
 
-/**
- * Every supported adapter, in menu order.
- *
- * Ordered by how well the format is validated rather than alphabetically. The
- * first two were built against real corpora on the machine this was written
- * on — 541 Claude Code transcripts and 212 Codex rollouts — and the rest were
- * ported from format documentation and exercised only against the fixtures in
- * `tests/local-agent-converters.spec.ts`. That distinction is real enough to
- * belong in the README, and the order here is what it looks like in code.
- *
- * The last three are database-backed and sit at the end for a second reason:
- * they are the only ones a build without `node:sqlite` cannot read at all.
- */
-export const AGENT_ADAPTERS: readonly AgentAdapter[] = [
-  claudeCodeAdapter,
-  codexAdapter,
-  cursorAdapter,
-  qoderAdapter,
-  reasonixAdapter,
-  openclawAdapter,
-  kimiAdapter,
-  grokbuildAdapter,
-  hermesAdapter,
-  geminiCliAdapter,
-  piAdapter,
-  opencodeAdapter,
-  mimocodeAdapter,
-  zcodeAdapter,
-]
+/** Every Agent `agents` and `extraRoots` accept, in menu order. */
+export const AGENT_KINDS = [
+  'claude-code', 'codex', 'cursor', 'qoder', 'reasonix', 'openclaw', 'kimi', 'grokbuild', 'hermes', 'gemini-cli', 'pi',
+  'opencode', 'mimocode', 'zcode',
+] as const
+export type AgentKind = typeof AGENT_KINDS[number]
 
-/**
- * The formats read by walking a file, which is all but the databases.
- *
- * Kept as a narrowed array rather than filtered at each use so the discovery
- * walk and the read path agree on which seam an adapter answers to.
- */
-export const FILE_ADAPTERS: readonly TranscriptAdapter[] =
-  AGENT_ADAPTERS.filter((adapter): adapter is TranscriptAdapter => !isQueryAdapter(adapter))
-
-/** The formats read by querying a database. */
-export const QUERY_ADAPTERS: readonly QueryAdapter[] = AGENT_ADAPTERS.filter(isQueryAdapter)
-
-/** Whether a format is read by querying a database rather than by walking a file. */
-export function isQueryKind(kind: string): boolean {
-  const adapter = BY_KIND.get(kind)
-  return adapter !== undefined && isQueryAdapter(adapter)
+/** One configured directory, tagged with the Agent that writes into it. */
+export interface ScanRoot {
+  readonly kind: AgentKind
+  readonly path: string
 }
 
-/** Every supported {@link AgentKind}, in the same order. */
-export const AGENT_KINDS: readonly AgentKind[] = AGENT_ADAPTERS.map(adapter => adapter.kind)
-
-/**
- * The format an extra root is assumed to hold when its entry does not say.
- *
- * Named rather than indexed off {@link AGENT_KINDS} so the choice reads as a
- * choice — the best-validated format is the safe thing to guess.
- */
-export const DEFAULT_AGENT_KIND: AgentKind = claudeCodeAdapter.kind
-
-const BY_KIND = new Map<string, AgentAdapter>(AGENT_ADAPTERS.map(adapter => [adapter.kind, adapter]))
-
-/**
- * Find the adapter for a format.
- * @param kind - a format name, which may have come from config or from a reference id.
- * @returns the adapter, or undefined when nothing reads that format.
- */
-export function adapterFor(kind: string): AgentAdapter | undefined {
-  return BY_KIND.get(kind)
+/** Default locations under the home directory, one path segment per item. */
+const DEFAULT_ROOTS: Readonly<Record<AgentKind, readonly (readonly string[])[]>> = {
+  'claude-code': [['.claude', 'projects']],
+  codex: [['.codex', 'sessions']],
+  cursor: [['.cursor', 'projects']],
+  qoder: [['.qoder', 'projects']],
+  reasonix: [['.reasonix', 'sessions']],
+  openclaw: [['.openclaw', 'agents']],
+  kimi: [['.kimi', 'sessions'], ['.kimi-code', 'sessions']],
+  grokbuild: [['.grok', 'sessions'], ['.grok', 'archived_sessions']],
+  hermes: [['.hermes', 'sessions']],
+  'gemini-cli': [['.gemini', 'history']],
+  pi: [['.pi', 'agent', 'sessions']],
+  opencode: [['.local', 'share', 'opencode']],
+  mimocode: [['.local', 'share', 'mimocode']],
+  zcode: [['.zcode', 'cli', 'db']],
 }
 
+/** Agents that keep many conversations in one SQLite database. */
+const QUERY_KINDS: ReadonlySet<string> = new Set<AgentKind>(['opencode', 'mimocode', 'zcode'])
+
+/** The Agent an extra root is assumed to belong to when its entry does not say. */
+export const DEFAULT_AGENT_KIND: AgentKind = 'claude-code'
+
 /**
- * Whether a string names a supported format.
- * @param kind - the candidate name.
- * @returns whether {@link adapterFor} would resolve it.
+ * Whether a string names an Agent the config accepts.
+ * @param kind - the candidate name, from config or settings.
  */
 export function isAgentKind(kind: string): kind is AgentKind {
-  return BY_KIND.has(kind)
+  return Object.hasOwn(DEFAULT_ROOTS, kind)
+}
+
+/** Whether an Agent keeps its conversations in a database, so a path alone names none of them. */
+export function isQueryKind(kind: string): boolean {
+  return QUERY_KINDS.has(kind)
+}
+
+/**
+ * The directories an Agent writes to by default.
+ * @param kind - an Agent name.
+ * @param home - the user's home directory.
+ * @returns absolute paths; empty for an Agent this table does not know.
+ */
+export function defaultAgentRoots(kind: string, home: string): string[] {
+  return isAgentKind(kind) ? DEFAULT_ROOTS[kind].map(segments => joinLocalPath(home, ...segments)) : []
 }
 
 /**

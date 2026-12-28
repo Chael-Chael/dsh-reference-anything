@@ -79,37 +79,20 @@
     - id: reference-local-agent
       name: 'dsh-reference-anything/local-agent'
       config:
-        # Every format this package reads, at each agent's own default location
-        # under $HOME. An agent that is not installed simply has no directory,
-        # which is not an error. Ordered by how well the format is validated:
-        # the first two were built against real corpora, the rest from format
-        # documentation and synthetic fixtures. Drop the unvalidated ones from
-        # this list to run on the two that were measured.
+        # Agents whose own default locations under $HOME are added to those the
+        # bundled scanner already knows. An Agent that is not installed simply
+        # has no directory, which is not an error. Which Agents are listed and
+        # read is decided by the switches in the settings page, not here.
         agents: ['claude-code', 'codex', 'cursor', 'qoder', 'reasonix', 'openclaw',
                  'kimi', 'grokbuild', 'hermes', 'gemini-cli', 'pi',
                  'opencode', 'mimocode', 'zcode']
+        # More directories to search, for example
+        # {kind: 'codex', path: '~/work/codex-sessions', name: 'work'}.
         extraRoots: []
         # The @ menu is a cross-project history picker; the per-Agent enable
         # switches remain the explicit visibility boundary.
         scope: 'all'
-        maxTranscripts: 200
         maxReadTurns: 20
-        maxScanBytes: 33554432
-        headLines: 40
-        tailLines: 20
-        maxProbeBytes: 2097152
-        maxLineBytes: 1048576
-        directoryTtlMs: 5000
-        includeThinking: false
-        toolCalls: 'full'
-        includeSidechains: false
-        stripEnvironmentPreamble: true
-        # The last three formats keep every conversation in one SQLite database
-        # rather than a file apiece, so reading them needs `node:sqlite`. Set
-        # this to false and the driver is never imported at all: no root of
-        # those kinds is resolved, so no database is ever opened.
+        # Set this to false to leave the locations of the three database-backed
+        # Agents (opencode, mimocode, zcode) out of the two lists above.
         sqlite: true
-        # Most message rows to materialize from one database-backed session,
-        # counted from the newest. A database cannot be streamed the way a JSONL
-        # file can, so this is what bounds the memory a read costs.
-        maxSessionRecords: 2000
