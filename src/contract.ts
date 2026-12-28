@@ -85,6 +85,7 @@ export const providerSyncProgressSchema = z.object({
   provider: providerSchema,
   phase: z.enum(['listing', 'syncing', 'complete', 'partial', 'failed', 'cancelled']),
   completed: z.number().int().nonnegative(), total: z.number().int().nonnegative(), error: z.string().optional(),
+  signedOut: z.boolean().optional(),
 }).readonly()
 export const syncStatusSchema = z.object({
   jobId: z.string(), status: z.enum(['running', 'complete', 'partial', 'cancelled', 'failed']),

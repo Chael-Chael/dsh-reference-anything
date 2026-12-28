@@ -57,6 +57,38 @@ describe('update menu', () => {
     act(() => { source!.dispose() })
     expect(document.querySelector('img')).toBeNull()
   })
+  it('does not announce the first version of a new installation, but does announce the next one', async () => {
+    let version = '0.6.0'
+    let isNew: boolean | 'unknown' = 'unknown'
+    const status = async (): Promise<PackageUpdateStatus> => ({ currentVersion: version, latestVersion: version, updateAvailable: false, checkedAt: Date.now(), releaseNotes: 'Notes' })
+    const mount = () => createUpdateSource(status, vi.fn(), () => true, t, undefined, async () => isNew)
+    source = mount()
+    // Not known yet: say nothing, and decide later.
+    expect(await source.candidates(session, request)).toEqual([])
+    isNew = true
+    expect(await source.candidates(session, request)).toEqual([])
+    source.dispose()
+    version = '0.6.1'
+    source = mount()
+    expect((await source.candidates(session, request)).map(row => row.value)).toEqual(['release:0.6.1'])
+  })
+  it('opens no release popup in the settings of a new installation until it is upgraded', () => {
+    const show = (version: string, newInstallation: boolean | 'unknown') => {
+      const state = { update: { currentVersion: version, latestVersion: version, updateAvailable: false, checkedAt: 1, currentReleaseNotes: 'Notes' } } as unknown as SettingsSnapshot
+      const container = document.createElement('div'); document.body.append(container)
+      root = createRoot(container)
+      act(() => { root!.render(createElement(SettingsReleaseIntro, { useScope: ((select: (value: SettingsSnapshot) => unknown) => select(state)) as never, shown: new Set<string>(), newInstallation, install: vi.fn(), t })) })
+      const open = document.querySelector('[role="dialog"]') !== null
+      act(() => { root!.unmount() })
+      root = undefined
+      return open
+    }
+    expect(show('0.6.0', 'unknown')).toBe(false)
+    expect(show('0.6.0', true)).toBe(false)
+    expect(show('0.6.0', true)).toBe(false)
+    expect(show('0.6.1', true)).toBe(true)
+    expect(show('0.6.2', false)).toBe(true)
+  })
   it('reuses the 0.5.0 cards and media for 0.5.1 in both languages', () => {
     vi.stubGlobal('__REFERENCE_RELEASE_FEATURES__', {
       '0.5.0': [{ title: '中文', description: '说明', media: 'demo.gif', alt: '演示', en: { title: 'English', description: 'Description', alt: 'Demo' } }],

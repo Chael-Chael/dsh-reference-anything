@@ -116,6 +116,17 @@ it('unlocks the sync button when progress stays unreachable or the Host forgot t
   expect(forgotten.state().sync).toBeUndefined()
 })
 
+it('unlocks the sync button when progress queries never get an answer', async () => {
+  const host = await mount({ syncStart: () => ok('j'), syncStatus: () => new Promise(() => {}) })
+  vi.useFakeTimers()
+  void host.panel.sync(['chatgpt'], 'incremental')
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(host.state().sync?.status).toBe('running')
+  await vi.advanceTimersByTimeAsync(40_000)
+  expect(host.state().sync).toBeUndefined()
+  expect(host.state().error).toContain('did not answer')
+})
+
 it('keeps the system temp directory when statistics or storage are read again', async () => {
   let conversations = 3
   const host = await mount({ stats: () => ok([{ ...STATS, conversations }]) })

@@ -528,6 +528,37 @@ html[data-dsh-ref-icon-style="vivid"] [data-composer-card] [data-dsh-ref-chip-ku
 .dsh_ref_settings .dsh_ref_line:has(input:not([type="color"])) .dsh_ref_line_control{flex:1 1 100%;justify-content:flex-start}
 }
 @media(prefers-reduced-motion:reduce){.dsh_ref_settings .dsh_ref_platform_progress{transition:none;animation:none}}
+/* First-run guide. */
+.dsh_ref_first_run[role="dialog"]{width:520px;max-width:100%;max-height:100%;gap:16px;padding:20px 24px 24px;font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary)}
+.dsh_ref_first_run>header,.dsh_ref_first_run>footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0}
+.dsh_ref_first_run h2{margin:0;font-size:20px;line-height:28px;font-weight:500}
+.dsh_ref_first_run p{margin:0;overflow-wrap:anywhere}
+.dsh_ref_first_run_skip{min-height:28px;margin-right:-8px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer}
+.dsh_ref_first_run_skip:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dsh_ref_first_run :is(button,a,summary):focus-visible{outline:2px solid var(--dsw-alias-label-primary);outline-offset:2px}
+.dsh_ref_first_run_body{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-height:0;margin:0 -4px;padding:4px;overflow-y:auto}
+.dsh_ref_first_run_rows{margin:0;padding:0;list-style:none}
+.dsh_ref_first_run_rows>li{display:flex;align-items:center;gap:10px;min-height:44px;border-top:1px solid var(--dsw-alias-border-l2)}
+.dsh_ref_first_run_rows b{flex:1;min-width:0;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh_ref_first_run_rows>li>span{font-size:12px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
+.dsh_ref_first_run_platforms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dsh_ref_first_run_platforms>button{display:flex;align-items:center;gap:8px;min-width:0;height:40px;padding:0 12px;border:1px solid var(--dsw-alias-border-l3);border-radius:12px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.dsh_ref_first_run_platforms>button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+.dsh_ref_first_run_platforms>button[aria-pressed="true"]{border-color:var(--dsw-alias-label-primary);box-shadow:inset 0 0 0 1px var(--dsw-alias-label-primary)}
+.dsh_ref_first_run_platforms>button:disabled{cursor:default}.dsh_ref_first_run_platforms>button:disabled[aria-pressed="false"]{opacity:.4}
+.dsh_ref_first_run_platforms svg{flex:none}.dsh_ref_first_run_platforms span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dsh_ref_first_run_platforms i{margin-left:auto;font-style:normal}
+.dsh_ref_first_run_status{display:grid;gap:12px}.dsh_ref_first_run_status:empty{display:none}
+.dsh_ref_first_run_status b{font-weight:500}
+.dsh_ref_first_run_trouble{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px}
+.dsh_ref_first_run_trouble>div{display:flex;flex-wrap:wrap;gap:8px}
+.dsh_ref_first_run_trouble>details{grid-column:1 / -1;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}.dsh_ref_first_run_trouble summary{cursor:pointer}
+.dsh_ref_first_run_trouble code{display:block;max-height:96px;margin-top:4px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+.dsh_ref_first_run_link{display:inline-flex;align-items:center;height:36px;padding:0 14px;border:.5px solid var(--dsw-alias-border-l3);border-radius:12px;color:inherit;text-decoration:none}
+.dsh_ref_first_run_link:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dsh_ref_first_run_error{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-primary))}
+.dsh_ref_first_run_dots{display:flex;gap:6px}.dsh_ref_first_run_dots i{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-border-l3)}.dsh_ref_first_run_dots i.is_current{background:var(--dsw-alias-label-primary)}
+@media(max-width:480px){.dsh_ref_first_run_platforms{grid-template-columns:repeat(2,minmax(0,1fr))}.dsh_ref_first_run_trouble{grid-template-columns:minmax(0,1fr)}}
+
 `
 
 export function adoptStyles(): void {

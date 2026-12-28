@@ -12,6 +12,8 @@ export interface ProviderSyncProgress {
   completed: number
   total: number
   error?: string
+  /** The failure was a missing or expired login, which only the user can fix. */
+  signedOut?: boolean
 }
 export interface SyncJobStatus {
   jobId: string
@@ -340,6 +342,7 @@ export class ConversationSyncManager {
       const providerProgress = this.providerProgress(job, provider)
       providerProgress.phase = cancelled ? 'cancelled' : 'failed'
       providerProgress.error = describe(error)
+      if (error instanceof OpenCliError && error.code === 'PROVIDER_NOT_LOGGED_IN') providerProgress.signedOut = true
       await this.saveSyncState(
         provider, accountScope, cancelled ? 'cancelled' : 'failed',
         { completed: progress?.completed ?? 0, total: progress?.total ?? 0 },
