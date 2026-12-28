@@ -77,6 +77,26 @@ async function pluginPackage(name: string, baseUrl: string | undefined) {
   } catch { return undefined /* A disabled or failed local entry may no longer exist on disk. */ }
 }
 
+type PluginPackage = Awaited<ReturnType<typeof pluginPackage>>
+type PackageLookups = Map<string, Promise<PluginPackage>>
+
+/** Packages looked up at once. Bounded: a lookup that ran out of file handles would read as "no manifest". */
+const LOOKUP_BATCH = 32
+
+/** Look packages up together, in order; `known` holds this call's earlier lookups, so none is repeated. */
+async function pluginPackages(known: PackageLookups, wanted: ReadonlyArray<readonly [name: string, baseUrl: string | undefined]>): Promise<PluginPackage[]> {
+  const found: PluginPackage[] = []
+  for (let at = 0; at < wanted.length; at += LOOKUP_BATCH) {
+    found.push(...await Promise.all(wanted.slice(at, at + LOOKUP_BATCH).map(([name, baseUrl]) => {
+      const key = JSON.stringify([name, baseUrl])
+      let lookup = known.get(key)
+      if (!lookup) known.set(key, lookup = pluginPackage(name, baseUrl))
+      return lookup
+    })))
+  }
+  return found
+}
+
 const STATUS_ORDER = { live: 0, inert: 1, disabled: 2 } as const
 // Cordis publishes FiberState as an ambient const enum, unavailable with verbatimModuleSyntax.
 const ACTIVE = 2 // FiberState.ACTIVE
@@ -86,9 +106,11 @@ export async function resolveLocalPlugins(ctx: Context): Promise<readonly LocalP
   const loader = ctx.get('loader')
   if (!loader) return []
   const plugins = new Map<string, LocalPluginCandidate>()
-  for (const entry of loader.entries()) {
-    if (entry.options.name.startsWith('cordis:') || entry.options.group) continue
-    const info = await pluginPackage(entry.options.name, entry.parent.tree.ctx.baseUrl)
+  const packages: PackageLookups = new Map()
+  const entries = [...loader.entries()].filter(entry => !entry.options.name.startsWith('cordis:') && !entry.options.group)
+  const configured = await pluginPackages(packages, entries.map(entry => [entry.options.name, entry.parent.tree.ctx.baseUrl]))
+  for (const [index, entry] of entries.entries()) {
+    const info = configured[index]
     const name = info?.manifest.name ?? entry.options.name
     const status = entry.disabled ? 'disabled' : entry.fiber?.state === ACTIVE ? 'live' : 'inert'
     const previous = plugins.get(name)
@@ -104,8 +126,10 @@ export async function resolveLocalPlugins(ctx: Context): Promise<readonly LocalP
   if (baseUrl?.startsWith('file:')) {
     const profile = await readManifest(fileURLToPath(new URL('.', baseUrl)))
     const bundles = new Set(profile?.dsh?.profile?.bundles ?? [])
-    for (const packageName of new Set([...Object.keys(profile?.dependencies ?? {}), ...bundles])) {
-      const info = await pluginPackage(packageName, baseUrl)
+    const names = [...new Set([...Object.keys(profile?.dependencies ?? {}), ...bundles])]
+    const installed = await pluginPackages(packages, names.map(name => [name, baseUrl]))
+    for (const [index, packageName] of names.entries()) {
+      const info = installed[index]
       if (!bundles.has(packageName) && !info?.manifest.dsh?.bundle && !info?.manifest.dsh?.client) continue
       const name = info?.manifest.name ?? packageName
       if (plugins.has(name)) continue
