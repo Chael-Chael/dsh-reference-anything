@@ -373,6 +373,13 @@ export const zh = {
   'page.retired': '旧版本改过、现在不再提供的选项',
   'page.restore': '恢复默认',
   'page.guide': '重新查看引导',
+  'preview.title': '@ 菜单预览（示例）',
+  'preview.empty': '没有已开启的来源可预览',
+  'preview.agentFirst': '修复登录超时',
+  'preview.agentSecond': '验证导出流程',
+  'preview.session': '检查发布清单',
+  'preview.conversation': '整理项目笔记',
+  'preview.result': '示例结果',
 } as const
 
 export const en: Record<keyof typeof zh, string> = {
@@ -506,6 +513,13 @@ export const en: Record<keyof typeof zh, string> = {
   'page.retired': 'Options changed in an older version that are no longer offered',
   'page.restore': 'Restore defaults',
   'page.guide': 'Show the guide again',
+  'preview.title': '@ menu preview (sample data)',
+  'preview.empty': 'No enabled sources to preview',
+  'preview.agentFirst': 'Fix login timeout',
+  'preview.agentSecond': 'Verify the export flow',
+  'preview.session': 'Check the release checklist',
+  'preview.conversation': 'Organize project notes',
+  'preview.result': 'Sample result',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {

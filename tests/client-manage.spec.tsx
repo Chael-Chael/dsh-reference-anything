@@ -114,6 +114,27 @@ function type(input: HTMLInputElement, value: string): void {
   setNativeValue(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
 }
 
+it('previews saved source order, switches and row limits using sample data', () => {
+  const picker = defaultPickerSettings()
+  const current = { settings: { ...settings, picker, enabledProviders: [] as ChatProvider[], enabledAgents: ['codex'] as LocalAgent[] } }
+  const el = renderSettings(current)
+  const group = (id: string) => el.querySelector(`[data-preview-group="${id}"]`)
+  expect(group('files')?.textContent).toContain('Show 1 more')
+  expect(group('agents')?.textContent).toContain('Codex')
+  expect(group('conversations')).toBeNull()
+  act(() => { row(el, 'files').querySelector('button')!.focus() })
+  expect(group('files')?.querySelector('[data-preview-selected]')?.textContent).toBe('README.md')
+
+  picker.files.order = 80
+  picker.files.limit = 4
+  picker.agents.enabled = false
+  rerenderSettings({ settings: { ...current.settings, enabledProviders: ['kimi'], picker: { ...picker } } })
+  expect(group('agents')).toBeNull()
+  expect(group('conversations')?.textContent).toContain('Kimi')
+  expect(group('files')?.textContent).toContain('tests/app.spec.ts')
+  expect(Array.from(el.querySelectorAll('[data-preview-group]')).map(node => node.getAttribute('data-preview-group'))).toEqual(['sessions', 'conversations', 'drives', 'plugins', 'files', 'commands', 'skills'])
+})
+
 describe('cloud-drive download directory', () => {
   it('opens one source at a time and offers nothing to open where there are no options', () => {
     const el = renderSettings({ settings })
@@ -295,7 +316,7 @@ describe('settings update bar', () => {
     const workspace = el.querySelector('.dsh_ref_workspace')!
 
     expect(header.compareDocumentPosition(update) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-    expect(update.nextElementSibling).toBe(workspace)
+    expect(update.compareDocumentPosition(workspace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('keeps the version, the update check, the guide and the repository link below the settings', async () => {

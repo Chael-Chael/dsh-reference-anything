@@ -10,6 +10,7 @@ import { syncProgressFraction, type AgentStats, type BrowsePage, type BrowserPro
 import { PickerSourceLogo } from './provider-icons.tsx'
 import type { SetupStage } from './health.ts'
 import { REFERENCE_ANYTHING_LOGO } from './logo.ts'
+import { MenuPreview } from './menu-preview.tsx'
 import { AdvancedSettings } from './settings-advanced.tsx'
 import { ConnectionProblems } from './settings-connection.tsx'
 import { DshMenuSelect, DshSwitch, PROVIDERS, PROVIDER_LABEL, SettingsDisclosure, type T } from './settings-controls.tsx'
@@ -148,6 +149,8 @@ export function ConversationSettings({ useScope, save, sync, tokenConnect, cance
   const [open, setOpen] = useState<Readonly<Record<string, boolean>>>({})
   const toggle = (id: string) => { setOpen(current => ({ ...current, [id]: !current[id] })) }
   const [draggingPicker, setDraggingPicker] = useState<string | undefined>()
+  const [hoveredPicker, setHoveredPicker] = useState<string>()
+  const [focusedPicker, setFocusedPicker] = useState<string>()
   const pickerListRef = useRef<HTMLDivElement>(null)
   const refocus = useRef<string>()
   const automaticQuickRefresh = useRef(quickRefreshOnOpen)
@@ -285,13 +288,14 @@ export function ConversationSettings({ useScope, save, sync, tokenConnect, cance
       }}>{busyAction === 'package-update' ? t('settings.updating') : t('settings.updateNow', { version: update.latestVersion })}</Button></div>
       {notes}
     </section>}
+    <MenuPreview groups={ordered.map(row => ({ ...row, ...groupSettings(row.id), enabled: groupOn(row.id) }))} settings={settings} displayMode={picker.displayMode} active={draggingPicker ?? hoveredPicker ?? focusedPicker} t={t} />
     <div className="dsh_ref_workspace">
       {state.error && <div className="dsh_ref_error" role="alert"><strong>{t('settings.actionFailed')}</strong><span>{state.error}</span></div>}
       <div className="dsh_ref_picker_list" ref={pickerListRef}>{ordered.map(row => {
         const pending = pendingGroups[row.id]
         const detail = details[row.id] && sourceLoaded(row.id) ? details[row.id] : undefined
         const expanded = detail !== undefined && Boolean(open[row.id])
-        return <div className={`dsh_ref_picker_row${draggingPicker === row.id ? ' is_dragging' : ''}`} data-picker-id={row.id} key={row.id}>
+        return <div className={`dsh_ref_picker_row${draggingPicker === row.id ? ' is_dragging' : ''}`} data-picker-id={row.id} key={row.id} onPointerEnter={() => { setHoveredPicker(row.id) }} onPointerLeave={() => { setHoveredPicker(undefined) }} onFocus={() => { setFocusedPicker(row.id) }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedPicker(undefined) }}>
           <div className="dsh_ref_picker_order"><button className="dsh_ref_picker_drag_handle" type="button" aria-label={t('page.reorder', { item: row.label })} onKeyDown={event => {
             if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
             event.preventDefault()

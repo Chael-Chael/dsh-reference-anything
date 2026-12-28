@@ -118,14 +118,12 @@ describe('reference DOM customization', () => {
     expect(pending.some(rule => rule.includes('::after{') && rule.includes('dsh_ref_switch_spin'))).toBe(true)
   })
 
-  it('places each agent description on its own row and allows wrapping', () => {
+  it('lets long agent status messages wrap without shrinking the controls', () => {
     adoptStyles()
-    document.body.innerHTML = '<div class="dsh_ref_settings"><article class="dsh_ref_agent_provider"><div class="dsh_ref_provider_main"><div class="dsh_ref_provider_summary"><h4>Antigravity</h4><strong>34</strong><small>Discovered by chat import</small><small>Import only</small></div></div></article></div>'
-    for (const line of Array.from(document.querySelectorAll('small'))) {
-      const style = getComputedStyle(line)
-      expect(style.gridRow).toBe('auto')
-      expect(style.whiteSpace).toBe('normal')
-    }
+    document.body.innerHTML = '<div class="dsh_ref_settings"><div class="dsh_ref_line"><span class="dsh_ref_line_text">Antigravity<small class="dsh_ref_line_error">Local files need a compatible Chat Import version</small></span><div class="dsh_ref_line_control"><button role="switch"></button></div></div></div>'
+    expect(getComputedStyle(document.querySelector('.dsh_ref_line_text')!).overflowWrap).toBe('anywhere')
+    expect(getComputedStyle(document.querySelector('small')!).overflowWrap).toBe('anywhere')
+    expect(getComputedStyle(document.querySelector('.dsh_ref_line_control')!).flexShrink).toBe('0')
   })
 
   it.each([zh, en])('updates the Desktop Tab hint from current agent action settings', async locale => {
@@ -220,24 +218,18 @@ describe('reference DOM customization', () => {
     expect(text).toContain('image-rendering:auto')
     expect(text).toContain('body[data-ds-dark-theme] [data-shortcut-modal="settings"] nav button[data-dsh-ref-settings-icon]::before{filter:invert(1)}')
     expect(text).toContain('--dsh-ref-card-surface:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1));--dsh-ref-control-surface:var(--dsw-alias-bg-layer-2,#363640)')
-    expect(text).toContain('body[data-ds-dark-theme] .dsh_ref_workspace>.dsh_ref_panel,body[data-ds-dark-theme] .dsh_ref_workspace>.dsh_ref_sources{background:#242428}')
-    expect(text).toContain('body[data-ds-dark-theme] .dsh_ref_settings .dsh_ref_general_settings{background:var(--dsw-alias-bg-layer-2)}')
     expect(text).toContain('body[data-ds-dark-theme] .dsh_ref_picker_list{background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l2)}')
-    expect(text).toContain('.dsh_ref_settings .dsh_ref_settings_card{border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl)!important;background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1));overflow:hidden}')
     expect(text).toContain('.dsh_ref_header h2{font-size:20px;line-height:28px;font-weight:500}')
     expect(text).toContain('.dsh_ref_settings button,.dsh_ref_settings input,.dsh_ref_settings select,.dsh_ref_settings textarea{font-family:inherit}')
-    expect(text).toContain('.dsh_ref_section_head p,.dsh_ref_storage_header p{font-size:12px;line-height:18px}')
-    expect(text).toContain('.dsh_ref_form_grid>label>span,.dsh_ref_render_mode b{font-size:14px;line-height:22px;font-weight:400}')
-    expect(text).toContain('.dsh_ref_form_grid>label>.dsh_ref_field_note,.dsh_ref_render_mode small,.dsh_ref_field_note{font-size:12px;line-height:18px}')
+    expect(text).toContain('.dsh_ref_preview_caption{padding-inline:4px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}')
+    expect(text).toContain('.dsh_ref_settings .dsh_ref_line_text{display:grid;flex:1 1 0;min-width:0;font-size:14px;line-height:22px;overflow-wrap:anywhere}')
     expect(text).toContain('.dsh_ref_manage_meta,.dsh_ref_badge,.dsh_ref_manage_row_actions a,.dsh_ref_manage_row_actions button,.dsh_ref_pagination{font-size:12px;line-height:18px}')
-    expect(text).toContain('.dsh_ref_provider_summary{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:baseline;gap:4px 8px}')
-    expect(text).toContain('.dsh_ref_provider_summary>small{grid-column:1 / -1;grid-row:2;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}')
-    expect(text).toContain('grid-template-columns:minmax(150px,1fr) auto auto auto')
+    expect(text).toContain('.dsh_ref_preview_item[data-preview-selected]{background:var(--dsw-alias-interactive-bg-hover')
     expect(text).toContain('[data-decoration="chip"][data-dsh-ref-chip-icon]')
     expect(text).toContain('[data-composer-chip][data-dsh-ref-chip-icon]')
     expect(text).toContain('--dsh-ref-chip-icon-mask')
     expect(text).toContain('width:min(100%,760px)')
-    expect(text).toContain('min-height:68px;padding:16px 0;border:0;border-bottom:.5px solid var(--dsh-ref-line)')
+    expect(text).toContain('.dsh_ref_settings .dsh_ref_picker_row{min-height:52px;padding:8px 10px}')
     expect(text).toContain('grid-template-columns:repeat(2,minmax(0,1fr));gap:10px')
     expect(text).toContain('border:.5px solid var(--dsh-ref-card-stroke);border-radius:var(--dsw-radius-xl,16px)')
   })

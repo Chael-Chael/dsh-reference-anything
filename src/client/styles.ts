@@ -33,8 +33,8 @@ const css = `
 [data-composer-card] [role="listbox"]:has([role="presentation"][data-source]){box-sizing:border-box!important;width:100%!important;min-width:0!important;max-width:100%!important}
 [data-trigger-menu]:has(> [role="listbox"] [role="presentation"][data-source]){border-radius:var(--dsw-radius-lg,22px)}
 [data-trigger-menu]:has(> [role="listbox"] [role="presentation"][data-source]){background:var(--dsw-menu-surface-fill,var(--dsw-alias-bg-layer-1,#fff));box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(15,17,21,.14))}
-[data-composer-card] [role="listbox"] [role="option"]{border-radius:var(--dsw-radius-md,12px);color:var(--dsw-alias-label-primary,#0f1115)}
-[data-composer-card] [role="listbox"] [role="option"]:hover,[data-composer-card] [role="listbox"] [role="option"][aria-selected="true"]{background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}
+[data-composer-card] [role="listbox"] [role="option"],.dsh_ref_preview_item{border-radius:var(--dsw-radius-md,12px);color:var(--dsw-alias-label-primary,#0f1115)}
+[data-composer-card] [role="listbox"] [role="option"]:hover,[data-composer-card] [role="listbox"] [role="option"][aria-selected="true"],.dsh_ref_preview_item[data-preview-selected]{background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}
 [data-composer-card] [role="listbox"] [role="option"]:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4176e6));outline-offset:-2px}
 [data-composer-card] [role="listbox"] [role="option"]{scroll-margin-block-start:30px;scroll-margin-block-end:4px}
 [data-composer-card] [role="listbox"]>[data-dsh-ref-menu-settling]{overflow-anchor:none!important}
@@ -478,6 +478,7 @@ html[data-dsh-ref-icon-style="vivid"] [data-composer-card] [data-dsh-ref-chip-ku
 .dsh_ref_settings .dsh_ref_update_notes{flex-basis:100%}
 .dsh_ref_settings .dsh_ref_picker_row{min-height:52px;padding:8px 10px}
 .dsh_ref_settings .dsh_ref_picker_details{grid-column:2;grid-row:2;min-width:0;padding:4px 0 8px}
+.dsh_ref_settings .dsh_ref_picker_toggle:not(:has(.dsh_ref_picker_expand))>button[role="switch"]{margin-inline-end:44px}
 .dsh_ref_settings .dsh_ref_line{display:flex;align-items:center;gap:6px 12px;min-height:44px;padding:4px 0}
 .dsh_ref_settings .dsh_ref_line_icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:20px;height:20px}
 .dsh_ref_settings .dsh_ref_line_icon svg,.dsh_ref_settings .dsh_ref_line_icon img{max-width:20px;max-height:20px}
@@ -502,6 +503,17 @@ html[data-dsh-ref-icon-style="vivid"] [data-composer-card] [data-dsh-ref-chip-ku
 .dsh_ref_settings .dsh_ref_connection .dsh_ref_check{min-height:0;padding:8px 0}
 .dsh_ref_settings .dsh_ref_cloud_download{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;min-width:0}
 .dsh_ref_settings .dsh_ref_advanced{margin:0}
+.dsh_ref_menu_preview{display:grid;min-width:0;gap:4px}
+.dsh_ref_preview_caption{padding-inline:4px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.dsh_ref_preview_surface{min-width:0;border:.5px solid var(--dsw-alias-border-l1)}
+.dsh_ref_preview_viewport{max-height:224px;overflow:auto;padding:4px;scrollbar-gutter:stable}
+.dsh_ref_preview_viewport:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px;border-radius:var(--dsw-radius-lg)}
+.dsh_ref_preview_viewport>div+div{margin-top:3px}
+.dsh_ref_preview_item{display:flex;align-items:center;min-height:34px;gap:6px;padding:6px 8px;font-size:14px;line-height:22px}
+.dsh_ref_preview_item>span:not(.dsh_ref_preview_icon),.dsh_ref_preview_item>small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.dsh_ref_preview_item>small,.dsh_ref_preview_item.dsh_ref_preview_muted{color:var(--dsw-alias-label-tertiary)}
+.dsh_ref_preview_item>small{margin-inline-start:auto;font-size:12px;line-height:18px}
+.dsh_ref_preview_icon{display:inline-flex;align-items:center;flex:none;width:16px;height:16px;color:var(--dsw-alias-label-secondary)}
 .dsh_ref_settings .dsh_ref_advanced>.dsh_ref_collapsible_head{min-height:52px!important;padding:8px 16px!important}
 .dsh_ref_settings .dsh_ref_icon_color_mono{background:var(--dsw-alias-label-secondary,#5f636b)!important}
 .dsh_ref_settings .dsh_ref_footer{display:flex;flex-wrap:wrap;align-items:center;gap:4px;color:var(--dsw-alias-label-tertiary,#737780);font-size:12px;line-height:18px}
