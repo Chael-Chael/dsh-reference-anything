@@ -723,7 +723,13 @@ export function apply(ctx: ClientContext): void {
       await refreshStorage(await loadStats())
       const current = scope.getSnapshot().browse
       if (current) await browse(current.query, current.provider, 0)
-      notices.show(t('notice.cleared', { count }), { error: undefined })
+      const { storage, settings } = scope.getSnapshot()
+      // The Host deletes every mark it can trust, so what is still marked was kept.
+      const kept = storage?.remoteMissing ?? 0
+      const error = kept === 0 ? undefined
+        : t('manage.missingKept', { count: kept }) + (settings.syncHistoryDays === null ? '' : t('manage.missingKeptHistoryDays'))
+      if (count === 0 && error) scope.set({ ...scope.getSnapshot(), error, notice: undefined })
+      else notices.show(t('notice.cleared', { count }), { error })
     } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }) }
   }
   const clearOldAccounts = async (): Promise<void> => {

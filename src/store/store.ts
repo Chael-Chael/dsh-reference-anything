@@ -356,9 +356,17 @@ export class ConversationStore {
     return { bytes, conversations: this.conversations.size, remoteMissing, oldAccountConversations }
   }
 
-  /** Permanently remove every row a complete remote scan marked as absent. */
+  /** Whether a complete listing vouches for the `remoteMissing` marks of this account. */
+  marksTrusted(provider: ChatProvider, accountScope: string): boolean {
+    return Boolean(this.syncStates.get(`${provider}:${accountScope}`)?.marksVerifiedAt)
+  }
+
+  /**
+   * Permanently remove every row a complete remote scan marked as absent.
+   * Rows whose mark is not trusted stay, and are all that is still marked afterwards.
+   */
   async removeRemoteMissing(): Promise<number> {
-    const keys = [...this.conversations.entries()].filter(([, row]) => row.remoteMissing).map(([key]) => key)
+    const keys = [...this.conversations.entries()].filter(([, row]) => row.remoteMissing && this.marksTrusted(row.provider, row.accountScope)).map(([key]) => key)
     return this.removeMany(keys)
   }
 
@@ -622,6 +630,14 @@ export class ConversationStore {
     for (const [key, row] of this.conversations.entries()) {
       if (row.provider !== provider || row.accountScope !== accountScope || seen.has(row.externalId) || row.remoteMissing) continue
       await this.conversations.put(key, { ...row, remoteMissing: true })
+    }
+  }
+
+  /** A listing names these chats, so whatever marked them missing was wrong or is outdated. */
+  async clearRemoteMissing(provider: ChatProvider, accountScope: string, seen: ReadonlySet<string>): Promise<void> {
+    for (const [key, row] of this.conversations.entries()) {
+      if (row.provider !== provider || row.accountScope !== accountScope || !seen.has(row.externalId) || !row.remoteMissing) continue
+      await this.conversations.put(key, { ...row, remoteMissing: false })
     }
   }
 
