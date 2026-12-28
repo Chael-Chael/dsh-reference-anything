@@ -9,7 +9,7 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
-import { defaultPickerSettings, pickerSourceSchema, type AgentActionsSettings, type LocalAgent, type ChatProvider, type PickerDisplayMode } from '../wire.ts'
+import { defaultPickerSettings, pickerRows, pickerSourceSchema, type AgentActionsSettings, type LocalAgent, type ChatProvider, type PickerDisplayMode } from '../wire.ts'
 import { healthAttention, setupReady } from './health.ts'
 import { parseProviderQuery } from '../search.ts'
 import { encodeReferenceUri } from '../uri-codec.ts'
@@ -489,7 +489,7 @@ export function createSessionSource(
       // Reuse its connection-scoped read cache; never activate an Agent to inspect it.
       // Wait only for the rows on screen plus one "show more" step; the rest follow behind the menu.
       if (sessions?.refreshProjections) {
-        const needed = options.displayMode === 'native-scroll' ? Infinity : options.limit + DISPLAY_EXPANSION_STEP
+        const needed = options.displayMode === 'native-scroll' ? Infinity : pickerRows(options.limit, query.trim() !== '') + DISPLAY_EXPANSION_STEP
         const cold = rows.filter(row => isCold(row.sessionId))
         while (cold.length > 0) {
           signal.throwIfAborted()
@@ -1017,11 +1017,12 @@ export function withDisplayPolicy(
   const refreshing = new Set<SessionId>()
   const present = (cache: CachedSourceCandidates): InputTriggerCandidate[] => {
     const { normal, pinned } = cache
-    if ((source.name === AGENT_SOURCE && cache.request.drilled) || options.displayMode === 'native-scroll' || normal.length <= options.limit) return [...pinned, ...normal]
+    const limit = rowLimit(cache.request.query)
+    if ((source.name === AGENT_SOURCE && cache.request.drilled) || options.displayMode === 'native-scroll' || normal.length <= limit) return [...pinned, ...normal]
     const expandedState = expandedStates.get(cache.session.sessionId)
     const visibleCount = expandedState?.query === cache.request.query
-      ? Math.min(normal.length, Math.max(options.limit, expandedState.visibleCount))
-      : options.limit
+      ? Math.min(normal.length, Math.max(limit, expandedState.visibleCount))
+      : limit
     const remaining = normal.length - visibleCount
     const actions: InputTriggerCandidate[] = []
     if (remaining > 0) {
@@ -1029,8 +1030,9 @@ export function withDisplayPolicy(
         name: t('menu.showMore', { count: Math.min(DISPLAY_EXPANSION_STEP, remaining) }), description: t('menu.showMoreDetail'),
         value: encodeCandidate({ kind: 'action', action: 'expand', query: cache.request.query }),
       })
+  const rowLimit = (query: string): number => pickerRows(options.limit, query.trim() !== '')
     }
-    if (visibleCount > options.limit) {
+    if (visibleCount > limit) {
       actions.push({
         name: t('menu.collapse'), description: t('menu.collapseDetail'),
         value: encodeCandidate({ kind: 'action', action: 'collapse', query: cache.request.query }),
@@ -1111,7 +1113,7 @@ export function withDisplayPolicy(
         const query = value.query ?? ''
         const expandedState = expandedStates.get(pick.session.sessionId)
         if (value.action === 'expand') {
-          const current = expandedState?.query === query ? expandedState.visibleCount : options.limit
+          const current = expandedState?.query === query ? expandedState.visibleCount : rowLimit(query)
           expandedStates.set(pick.session.sessionId, { query, visibleCount: current + DISPLAY_EXPANSION_STEP })
         } else {
           expandedStates.delete(pick.session.sessionId)

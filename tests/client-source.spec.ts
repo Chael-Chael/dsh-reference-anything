@@ -403,7 +403,7 @@ describe('native @ sources', () => {
     while (!shown && rounds < 50) await round()
     expect(rounds).toBe(3)
     // Children lead the group, blanks are gone and every visible title is final.
-    expect(shown!.slice(0, 6).map(row => row.name)).toEqual(['s49', 's0', 's2', 's3', 's4', 's5'].map(id => `Title ${id}`))
+    expect(shown!.slice(0, 3).map(row => row.name)).toEqual(['s49', 's0', 's2'].map(id => `Title ${id}`))
     expect(updateMenu).not.toHaveBeenCalled()
     while (release.length) await round()
     expect(sessions.refreshProjections.mock.calls.length).toBeLessThanOrEqual(52)
