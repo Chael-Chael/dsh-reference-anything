@@ -278,7 +278,7 @@ export class ConversationSyncManager {
       // nothing about the chats it does not mention. Older adapters could drop
       // that mark, and a changed API can parse to an empty list.
       const incomplete = partial || listedRows.some(row => row.partial)
-        || (listingComplete && since === '' && listedRows.length === 0 && this.hasListedChats(provider, accountScope))
+        || (listingComplete && since === '' && listedRows.length === 0 && this.expectsChats(provider, accountScope))
         ? `${INCOMPLETE_LISTING}the provider did not return every chat; sync again`
         : health?.adapterCompatible === false ? `${INCOMPLETE_LISTING}the conversation adapter is out of date; repair it in settings` : ''
       job.total += rows.length
@@ -286,7 +286,11 @@ export class ConversationSyncManager {
       providerProgress.phase = 'syncing'
       providerProgress.total = rows.length
       progress = this.progressWriter(provider, accountScope, job, rows.length)
-      await progress.save('running')
+      // A complete listing settles every mark an earlier version may have got
+      // wrong, whether or not the transcripts below can be read.
+      const wholeListing = !incomplete && listingComplete && since === ''
+      if (wholeListing) await this.store.clearRemoteMissing(provider, accountScope, seen)
+      await progress.save('running', { marksVerified: wholeListing })
 
       const tolerated = Math.max(MIN_TOLERATED_FAILURES, Math.floor(rows.length * FAILURE_TOLERANCE_RATIO))
       const failures: string[] = []
@@ -320,7 +324,7 @@ export class ConversationSyncManager {
       // Retiring rows the provider no longer lists needs the complete set of
       // its ids. An incremental listing does not have one, and neither does a
       // pass that could not read every conversation.
-      const enumerated = !incomplete && listingComplete && since === '' && failures.length === 0
+      const enumerated = wholeListing && failures.length === 0
       if (enumerated) await this.store.markRemoteMissing(provider, accountScope, seen)
       await progress.save('idle', {
         cursor: listedRows.at(-1)?.cursor ?? '',
@@ -391,6 +395,8 @@ export class ConversationSyncManager {
     const lastComplete = Date.parse(state?.lastCompleteScanAt ?? '')
     const lastSync = Date.parse(state?.lastSyncAt ?? '')
     if (Number.isNaN(lastComplete) || Number.isNaN(lastSync)) return historySince
+    // That scan was made by a version that took partial listings for complete ones.
+    if (!this.store.marksTrusted(provider, accountScope)) return historySince
     // The last pass did not see everything up to its own timestamp.
     if (state?.error.startsWith(INCOMPLETE_LISTING)) return historySince
     if (Date.now() - lastComplete >= FULL_SCAN_INTERVAL_MS) return historySince
@@ -398,10 +404,11 @@ export class ConversationSyncManager {
     return historySince > incrementalSince ? historySince : incrementalSince
   }
 
-  /** Whether the mirror holds chats of this account that no scan has found missing. */
-  private hasListedChats(provider: ChatProvider, accountScope: string): boolean {
+  /** Whether the mirror holds chats of this account that no trusted scan has found missing. */
+  private expectsChats(provider: ChatProvider, accountScope: string): boolean {
+    const trusted = this.store.marksTrusted(provider, accountScope)
     for (const [, row] of this.store.conversations.entries()) {
-      if (row.provider === provider && row.accountScope === accountScope && !row.remoteMissing) return true
+      if (row.provider === provider && row.accountScope === accountScope && !(row.remoteMissing && trusted)) return true
     }
     return false
   }
@@ -478,6 +485,7 @@ export class ConversationSyncManager {
       nextEligibleAt: patch.failure === true
         ? new Date(now + backoffMs(consecutiveFailures)).toISOString()
         : '',
+      ...(patch.marksVerified ? { marksVerifiedAt: stamp } : prior?.marksVerifiedAt ? { marksVerifiedAt: prior.marksVerifiedAt } : {}),
     })
   }
 }
@@ -493,6 +501,8 @@ interface ProgressWriter {
 interface SyncStatePatch {
   cursor?: string
   complete?: boolean
+  /** The listing was complete and its chats are unmarked, so the marks left can be trusted. */
+  marksVerified?: boolean
   error?: string
   /** Count this attempt as a provider-level failure and extend its backoff. */
   failure?: boolean

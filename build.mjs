@@ -1,6 +1,6 @@
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { buildStamp } from './scripts/build-stamp.mjs'
 import { loadReleaseFeatures } from './scripts/release-features.mjs'
@@ -14,7 +14,7 @@ const releaseFeatures = loadReleaseFeatures(resolve('docs/release'))
 // complete build; `--force` always rebuilds.
 const inputPaths = [
   'src', 'vendor', 'images/agents', 'images/logo-mono.png',
-  'build.mjs', 'scripts/build-stamp.mjs', 'scripts/zod-english.mjs', 'package.json', 'tsconfig.json', 'tsconfig.build.json',
+  'build.mjs', 'scripts/build-stamp.mjs', 'scripts/zod-english.mjs', 'scripts/shipped-modules.mjs', 'package.json', 'tsconfig.json', 'tsconfig.build.json',
 ].map(path => resolve(path))
 const stamp = buildStamp(resolve('.'), inputPaths, JSON.stringify(releaseFeatures))
 if (stamp.upToDate({ force: process.argv.includes('--force') })) {
@@ -43,10 +43,10 @@ const clientExternals = [
 const tsc = resolve('node_modules/typescript/bin/tsc')
 execFileSync(process.execPath, [tsc, '-p', 'tsconfig.build.json'], { stdio: 'inherit' })
 
-const clientOutputDirectory = resolve(outputDirectory, 'client')
-for (const name of readdirSync(clientOutputDirectory)) {
-  if (name !== 'index.d.ts') rmSync(resolve(clientOutputDirectory, name), { force: true })
-}
+// lib/ was emptied above, so this never passes on files from an earlier build.
+const { checkExports, pruneClientModules } = await import('./scripts/shipped-modules.mjs')
+pruneClientModules(resolve('.'))
+checkExports(resolve('.'), { notBuiltYet: ['lib/client.js'] })
 
 const { metafile } = await build({
   metafile: true,

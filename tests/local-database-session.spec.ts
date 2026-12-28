@@ -17,6 +17,21 @@ const databases: Record<string, { format: string; schema: string; session: strin
     session: "INSERT INTO session VALUES ($id, 'Title', '/work', 1, '{}', $parent)",
     message: [`INSERT INTO message VALUES ($id, $id, 1, '{"role":"user"}')`, 'INSERT INTO part VALUES ($id, $id, $id, 1, $data)'],
     row: id => JSON.stringify({ type: 'text', text: `hello-${id}` }) },
+  kilocode: { format: 'kilocode',
+    schema: 'CREATE TABLE session (id TEXT, title TEXT, directory TEXT, time_created INTEGER, model TEXT, parent_id TEXT, time_archived INTEGER); CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT); CREATE TABLE part (id TEXT, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT)',
+    session: "INSERT INTO session VALUES ($id, 'Title', '/work', 1, '{}', NULL, NULL)",
+    message: [`INSERT INTO message VALUES ($id, $id, 1, '{"role":"user"}')`, 'INSERT INTO part VALUES ($id, $id, $id, 1, $data)'],
+    row: id => JSON.stringify({ type: 'text', text: `hello-${id}` }) },
+  zcode: { format: 'zcode',
+    schema: 'CREATE TABLE session (id TEXT, title TEXT, directory TEXT, parent_id TEXT, time_updated INTEGER); CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT); CREATE TABLE part (id TEXT, message_id TEXT, time_created INTEGER, data TEXT)',
+    session: "INSERT INTO session VALUES ($id, 'Title', '/work', NULL, 1)",
+    message: [`INSERT INTO message VALUES ($id, $id, 1, '{"role":"user"}')`, 'INSERT INTO part VALUES ($id, $id, 1, $data)'],
+    row: id => JSON.stringify({ type: 'text', text: `hello-${id}` }) },
+  zed: { format: 'zed',
+    schema: 'CREATE TABLE threads (id TEXT, summary TEXT, updated_at TEXT, data_type TEXT, data BLOB)',
+    session: "INSERT INTO threads VALUES ($id, 'Title', '2026-01-01T00:00:00Z', 'json', '{}')",
+    message: ['UPDATE threads SET data = $data WHERE id = $id'],
+    row: id => JSON.stringify({ version: '0.3.0', messages: [{ User: { id: 'u', content: [{ Text: `hello-${id}` }] } }] }) },
   'opencode session_v2': { format: 'opencode',
     schema: 'CREATE TABLE session_v2 (id TEXT, title TEXT, directory TEXT, time_created INTEGER, model TEXT, parent_id TEXT); CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)',
     session: "INSERT INTO session_v2 VALUES ($id, 'Title', '/work', 1, '{}', $parent)",
@@ -65,10 +80,17 @@ it.each(Object.keys(databases))('reads one %s session without parsing the others
   expect(await parses(40)).toBe(await parses(2))
 })
 
-it.each(['opencode', 'opencode session_v2'])('a malformed row fails only its own %s session', async kind => {
+it.each(['opencode', 'opencode session_v2', 'kilocode'])('a malformed row fails only its own %s session', async kind => {
   const path = await create(kind, 4, 2)
   expect(JSON.stringify(await read(kind, path, 's3'))).toContain('hello-3')
   await expect(read(kind, path, 's2')).rejects.toThrow(SyntaxError)
+})
+
+it('still refuses the child and archived Kilo Code sessions', async () => {
+  const path = await create('kilocode', 4), db = new DatabaseSync(path)
+  try { db.exec("UPDATE session SET parent_id = 's0' WHERE id = 's1'; UPDATE session SET time_archived = 5 WHERE id = 's2'") } finally { db.close() }
+  for (const id of ['s1', 's2']) await expect(read('kilocode', path, id)).rejects.toThrow('Conversation could not be read')
+  expect(JSON.stringify(await read('kilocode', path, 's3'))).toContain('hello-3')
 })
 
 it.each(Object.keys(databases))('keeps missing, locked and changed %s databases failing', async kind => {

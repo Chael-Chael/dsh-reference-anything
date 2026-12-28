@@ -28,7 +28,12 @@ export async function readLocalConversation(input: Parameters<typeof readConvers
       ? [input.path, ...(await readdir(input.path)).filter(name => /\.(ldb|log)$/.test(name)).sort().map(name => join(input.path, name))]
       : [input.path, input.path + '-wal']
     return Promise.all(paths.map(async path => {
-      try { const info = await stat(path); return `${path}:${info.size}:${info.mtimeMs}:${info.ctimeMs}` } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return `${path}:missing`; throw error }
+      try {
+        const info = await stat(path)
+        // Opening a WAL database to read it leaves an empty -wal behind; it holds the same data as none.
+        if (!info.size && path === input.path + '-wal') return `${path}:missing`
+        return `${path}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+      } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return `${path}:missing`; throw error }
     }))
   }
   const initial = input.structured ? await versions() : []

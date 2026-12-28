@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { OpenCliRunner } from '../src/opencli.ts'
 import { ConversationStore, type ProviderConversationRow, type ProviderTurnRow } from '../src/store/store.ts'
+import { syncStateRecordSchema } from '../src/store/spec.ts'
 import type { ChatProvider, ConversationRecord, referenceAnythingDomainSpec, SettingsRecord } from '../src/store/spec.ts'
 import { ConversationSyncManager, type SyncJobStatus, type SyncMode } from '../src/sync/index.ts'
 import { ALL_LOCAL_AGENTS } from '../src/wire.ts'
@@ -299,5 +300,148 @@ describe('chats an earlier version wrongly marked missing', () => {
     const db = await wronglyMarked('metadata-only')
     await sync(db, listed([row('chatgpt', OLD[1]!, { partial: true })]), 'chatgpt')
     expect(missing(db)).toEqual([OLD[2]])
+  })
+})
+
+describe('deleting chats marked missing', () => {
+  type Mark = { provider?: ChatProvider; scope?: string; ids?: readonly string[]; listed?: readonly string[] }
+  /** What a version before the fix left behind: a "complete" scan, and marks on every chat it did not list. */
+  async function markedBefore(db: ConversationStore, { provider = 'chatgpt', scope = 'scope', ids = OLD, listed: kept = [] }: Mark = {}): Promise<void> {
+    for (const id of ids) await db.commitRevision(await db.putConversation(row(provider, id), scope), turns, row(provider, id))
+    await db.markRemoteMissing(provider, scope, new Set(kept))
+    const at = new Date().toISOString()
+    await db.syncStates.put(`${provider}:${scope}`, {
+      provider, profile: '', accountScope: scope, cursor: '', status: 'idle', lastSyncAt: at, lastCompleteScanAt: at,
+      error: '', completed: 1, total: 1, consecutiveFailures: 0, nextEligibleAt: '',
+    })
+  }
+  const answer = (ids: readonly string[], provider: ChatProvider = 'chatgpt', scope = 'scope', extra: Record<string, unknown> = {}): OpenCliRunner =>
+    listed(ids.map(id => row(provider, id)), { accountScope: scope, ...extra })
+  const chats = (db: ConversationStore, provider: ChatProvider = 'chatgpt', scope = 'scope'): string[] =>
+    records(db).filter(value => value.provider === provider && value.accountScope === scope).map(value => value.externalId).sort()
+
+  it('loses nothing while only an earlier version vouches for the marks', async () => {
+    const db = store('offline-mirror')
+    await markedBefore(db, { listed: [OLD[0]!] })
+    expect(await db.removeRemoteMissing()).toBe(0)
+    expect(chats(db)).toEqual(OLD)
+    expect(db.revisions.size).toBe(3)
+    expect(db.storageStats().remoteMissing).toBe(2)
+  })
+
+  it.each([
+    ['fails', Object.assign(listed([]), { syncIndex: async () => { throw new Error('offline') } })],
+    ['is partial', answer([OLD[0]!], 'chatgpt', 'scope', { partial: true })],
+    ['stops at a watermark', answer([OLD[0]!], 'chatgpt', 'scope', { sinceApplied: '2026-08-01T00:00:00.000Z' })],
+    ['covers recent chats only', answer([OLD[0]!], 'chatgpt', 'scope', { listingComplete: false })],
+    ['belongs to another account', answer(OLD, 'chatgpt', 'other')],
+  ])('still loses nothing after a listing that %s', async (_name, runner) => {
+    const db = store()
+    await markedBefore(db, { listed: [OLD[0]!] })
+    await sync(db, runner, 'chatgpt')
+    expect(await db.removeRemoteMissing()).toBe(0)
+    expect(chats(db)).toEqual(OLD)
+  })
+
+  it('does not take an empty listing as proof when every chat was marked', async () => {
+    const db = store()
+    await markedBefore(db)
+    const job = await sync(db, answer([]), 'chatgpt')
+    expect(job.status).toBe('partial')
+    expect(await db.removeRemoteMissing()).toBe(0)
+    expect(chats(db)).toEqual(OLD)
+  })
+
+  it.each(['full', 'incremental'] as const)('deletes only what a complete listing leaves out (%s)', async mode => {
+    const db = store()
+    await markedBefore(db, { listed: [OLD[0]!] })
+    expect((await sync(db, answer([OLD[0]!, OLD[1]!]), 'chatgpt', mode)).status).toBe('complete')
+    expect(missing(db)).toEqual([OLD[2]])
+    expect(await db.removeRemoteMissing()).toBe(1)
+    expect(chats(db)).toEqual([OLD[0], OLD[1]])
+    expect(db.storageStats().remoteMissing).toBe(0)
+  })
+
+  it('lists in full on the first incremental sync after the update, then incrementally again', async () => {
+    const db = store()
+    await markedBefore(db)
+    const since: string[] = []
+    const runner = Object.assign(answer(OLD), {
+      syncIndex: async (_provider: ChatProvider, _signal?: AbortSignal, watermark = '') => {
+        since.push(watermark)
+        return { accountScope: 'scope', sinceApplied: watermark, rows: OLD.map(id => row('chatgpt', id)) }
+      },
+    })
+    for (let pass = 0; pass < 2; pass++) await sync(db, runner, 'chatgpt', 'incremental')
+    expect(since[0]).toBe('')
+    expect(since[1]).not.toBe('')
+  })
+
+  it('trusts a complete listing even when transcripts fail to load', async () => {
+    const db = store('offline-mirror')
+    await markedBefore(db)
+    await sync(db, Object.assign(answer([OLD[0]!]), { detail: async () => { throw new Error('unreadable') } }), 'chatgpt')
+    expect(missing(db)).toEqual([OLD[1], OLD[2]])
+    expect(await db.removeRemoteMissing()).toBe(2)
+    expect(chats(db)).toEqual([OLD[0]])
+  })
+
+  it('unmarks listed chats that the history limit keeps out of the sync', async () => {
+    const db = store()
+    await markedBefore(db)
+    await db.setSettings({ ...db.settings, syncHistoryDays: 36_500 })
+    const old = OLD.map(id => row('chatgpt', id, { updatedAt: '1900-01-01T00:00:00.000Z' }))
+    await sync(db, listed(old), 'chatgpt')
+    expect(missing(db)).toEqual([])
+  })
+
+  it('keeps trusting an account through later partial and failed syncs', async () => {
+    const db = store()
+    await markedBefore(db)
+    await sync(db, answer([OLD[0]!]), 'chatgpt')
+    await sync(db, answer([OLD[0]!], 'chatgpt', 'scope', { partial: true }), 'chatgpt')
+    await sync(db, answer([OLD[0]!]), 'chatgpt', 'incremental')
+    expect(await db.removeRemoteMissing()).toBe(2)
+    expect(chats(db)).toEqual([OLD[0]])
+  })
+
+  it('decides for each account of each provider on its own', async () => {
+    const db = store()
+    await markedBefore(db, { scope: 'mine' })
+    await markedBefore(db, { scope: 'work' })
+    await markedBefore(db, { provider: 'claude', scope: 'mine' })
+    await markedBefore(db, { provider: 'claude', scope: 'work' })
+    await sync(db, answer([OLD[0]!], 'chatgpt', 'mine'), 'chatgpt')
+    await sync(db, answer([OLD[0]!, OLD[1]!], 'claude', 'work'), 'claude')
+    expect(db.storageStats().remoteMissing).toBe(2 + 3 + 3 + 1)
+    expect(await db.removeRemoteMissing()).toBe(3)
+    expect(chats(db, 'chatgpt', 'mine')).toEqual([OLD[0]])
+    expect(chats(db, 'chatgpt', 'work')).toEqual(OLD)
+    expect(chats(db, 'claude', 'mine')).toEqual(OLD)
+    expect(chats(db, 'claude', 'work')).toEqual([OLD[0], OLD[1]])
+    // What is still marked is exactly what was held back.
+    expect(db.storageStats().remoteMissing).toBe(6)
+  })
+
+  it('stops trusting an account once an earlier version has synced it again', async () => {
+    const db = store()
+    await markedBefore(db)
+    await sync(db, answer([OLD[0]!]), 'chatgpt')
+    // The earlier schema drops the field it does not know, and its sync writes that record back.
+    const earlier = syncStateRecordSchema.omit({ marksVerifiedAt: true })
+    const saved = JSON.parse(JSON.stringify(db.syncStates.get('chatgpt:scope'))) as Record<string, unknown>
+    expect(saved.marksVerifiedAt).toBeTruthy()
+    const { marksVerifiedAt: _field, ...known } = saved
+    expect(earlier.parse(saved)).toEqual(known)
+    await db.syncStates.put('chatgpt:scope', earlier.parse(saved))
+    expect(await db.removeRemoteMissing()).toBe(0)
+  })
+
+  it('loads the state an earlier version stored without changing it', () => {
+    const stored = { provider: 'chatgpt', profile: '', accountScope: 'scope', cursor: '', status: 'idle', lastSyncAt: '2026-08-18T00:00:00.000Z',
+      lastCompleteScanAt: '2026-08-18T00:00:00.000Z', error: '', completed: 1, total: 1, consecutiveFailures: 0, nextEligibleAt: '' }
+    expect(syncStateRecordSchema.parse(stored)).toEqual(stored)
+    const { consecutiveFailures: _failures, nextEligibleAt: _eligible, ...oldest } = stored
+    expect(syncStateRecordSchema.parse(oldest)).toEqual(stored)
   })
 })
