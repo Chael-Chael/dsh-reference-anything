@@ -2,7 +2,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_OPENCLI_MAX_STDOUT_BYTES, OpenCliRunner, parseDaemonStatus, versionAtLeast, type OpenCliRunnerOptions } from '../src/opencli.ts'
+import { DEFAULT_OPENCLI_MAX_STDOUT_BYTES, MIN_ADAPTER_VERSION, OpenCliRunner, parseDaemonStatus, versionAtLeast, type OpenCliRunnerOptions } from '../src/opencli.ts'
 
 /** A runner whose OpenCLI is a real Node process running `source`. */
 async function spawned(source: string, options: OpenCliRunnerOptions = {}): Promise<OpenCliRunner> {
@@ -28,7 +28,7 @@ function answering(reply: (command: string) => Reply): { runner: OpenCliRunner; 
 }
 const envelope = (data: unknown) => JSON.stringify({ ok: true, data })
 const unexpected = (command: string): never => { throw new Error(`unexpected command: ${command}`) }
-const READY_ADAPTER = 'dsh-chat-history @0.2.5 (chatgpt, claude, deepseek, gemini, grok, kimi)'
+const READY_ADAPTER = `dsh-chat-history @${MIN_ADAPTER_VERSION} (chatgpt, claude, deepseek, gemini, grok, kimi)`
 const IMPORT_WARNING = "⚠ Plugin dsh-chat-history/chatgpt.js: Cannot find package '@jackwener/opencli'"
 
 describe('OpenCLI process boundary', () => {
@@ -173,11 +173,11 @@ describe('OpenCLI health, profiles and adapter install', () => {
   it('parses 2.0 health and profile envelopes', async () => {
     const { runner } = answering(command => command === '--version' ? '2.0.3' : envelope(
       command === 'daemon status' ? { running: true, daemonVersion: '2.0.3', extensionConnected: true, extensionVersion: '1.0.25', profiles: [{}] }
-        : command === 'plugin list' ? [{ name: 'dsh-chat-history', version: '0.2.5', commands: ['chatgpt', 'claude', 'gemini', 'deepseek', 'grok', 'kimi'] }]
+        : command === 'plugin list' ? [{ name: 'dsh-chat-history', version: MIN_ADAPTER_VERSION, commands: ['chatgpt', 'claude', 'gemini', 'deepseek', 'grok', 'kimi'] }]
           : command === 'doctor' ? { connectivity: { ok: true } }
             : { profiles: [{ contextId: 'test-profile', alias: 'work', connected: true, default: true }] }))
     await expect(runner.health()).resolves.toMatchObject({ version: '2.0.3', daemonStale: false,
-      extensionConnected: true, connectivityOk: true, adapterCompatible: true, pluginVersion: '0.2.5' })
+      extensionConnected: true, connectivityOk: true, adapterCompatible: true, pluginVersion: MIN_ADAPTER_VERSION })
     await expect(runner.profiles()).resolves.toEqual([{ id: 'test-profile', alias: 'work', connected: true, isDefault: true }])
   })
 
@@ -240,7 +240,7 @@ describe('OpenCLI health, profiles and adapter install', () => {
 
   it('detects stale daemon, live connectivity, and adapter compatibility independently', async () => {
     const { runner } = answering(command => command === 'daemon status' ? 'Daemon: running (PID 1)\nVersion: v1.8.5\nExtension: connected (v1.0.22)'
-      : command === 'plugin list' ? READY_ADAPTER.replace('0.2.5', '0.2.4') : healthyText(command))
+      : command === 'plugin list' ? READY_ADAPTER.replace(MIN_ADAPTER_VERSION, '0.2.4') : healthyText(command))
     expect(await runner.health()).toMatchObject({
       opencliCompatible: true, daemonVersion: '1.8.5', daemonStale: true,
       connectivityOk: true, pluginVersion: '0.2.4', pluginInstalled: true, adapterCommandsReady: true, adapterCompatible: false,
