@@ -1,12 +1,12 @@
 /** User settings owned by the local-agent source. Shared by Host and client. */
 import { z } from 'zod'
-import { ALL_LOCAL_AGENTS, localAgentSchema, type LocalAgent } from '../../wire.ts'
+import { DEFAULT_ENABLED_AGENTS, localAgentSchema, type LocalAgent } from '../../wire.ts'
 
 export const LOCAL_AGENT_SETTINGS_ID = 'local-agent'
 
 export const localAgentSettingsSchema = z.object({
   /** Agents whose conversations may be listed and read; also the read gate. */
-  enabledAgents: z.array(localAgentSchema).default([...ALL_LOCAL_AGENTS]),
+  enabledAgents: z.array(localAgentSchema).default([...DEFAULT_ENABLED_AGENTS]),
   /** One optional additional transcript root per agent. */
   agentDirectories: z.partialRecord(localAgentSchema, z.string().max(4096)).default({}),
   showImport: z.boolean().default(true),
@@ -16,7 +16,7 @@ export const localAgentSettingsSchema = z.object({
 export type LocalAgentSettings = z.infer<typeof localAgentSettingsSchema>
 
 export function defaultLocalAgentSettings(): LocalAgentSettings {
-  return { enabledAgents: [...ALL_LOCAL_AGENTS], agentDirectories: {}, showImport: true, showSummary: false, skipConfirmation: false }
+  return { enabledAgents: [...DEFAULT_ENABLED_AGENTS], agentDirectories: {}, showImport: true, showSummary: false, skipConfirmation: false }
 }
 
 /**
@@ -29,7 +29,7 @@ export function localAgentSettingsFromLegacy(legacy: Readonly<Record<string, unk
   const agents = picker.agents ?? {}
   const enabled = Array.isArray(legacy.enabledAgents)
     ? (legacy.enabledAgents as unknown[]).filter((kind): kind is LocalAgent => localAgentSchema.safeParse(kind).success)
-    : [...ALL_LOCAL_AGENTS]
+    : [...DEFAULT_ENABLED_AGENTS]
   return localAgentSettingsSchema.parse({
     enabledAgents: agents.enabled === false ? [] : enabled,
     agentDirectories: legacy.agentDirectories ?? {},

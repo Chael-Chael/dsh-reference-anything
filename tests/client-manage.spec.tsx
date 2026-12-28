@@ -610,7 +610,7 @@ describe('general settings editing', () => {
 
     act(() => { setNativeValue(input, '12'); input.dispatchEvent(new Event('input', { bubbles: true })) })
     act(() => { input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
-    expect(saved.at(-1)?.picker?.commands.limit).toBe(12)
+    expect(saved.at(-1)?.picker?.files.limit).toBe(12)
   })
 
   it('switches the picker from collapse controls to native DSH scrolling', async () => {

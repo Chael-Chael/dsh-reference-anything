@@ -10,6 +10,16 @@ export const IMPORT_ONLY_AGENTS = ['antigravity', 'kilocode', 'chatgpt', 'workbu
 export const localAgentSchema = z.enum([...READABLE_LOCAL_AGENTS, ...IMPORT_ONLY_AGENTS])
 export type LocalAgent = z.infer<typeof localAgentSchema>
 export const ALL_LOCAL_AGENTS: readonly LocalAgent[] = localAgentSchema.options
+/**
+ * Agents that are on until the user decides. Written out, not derived from
+ * {@link ALL_LOCAL_AGENTS}: an Agent added in a later version is not listed here,
+ * so it starts switched off and is never read without the user asking for it.
+ */
+export const DEFAULT_ENABLED_AGENTS: readonly LocalAgent[] = [
+  'claude-code', 'codex', 'cursor', 'qoder', 'reasonix', 'openclaw', 'kimi', 'grokbuild', 'hermes', 'gemini-cli', 'pi', 'opencode', 'mimocode', 'zcode',
+  'antigravity', 'kilocode', 'chatgpt', 'workbuddy', 'qwen', 'continue', 'cline', 'goose', 'dsh4', 'zed', 'crush', 'teleagent', 'trae', 'vibe', 'dsh', 'omp',
+  'copilot-vscode', 'copilot-cli', 'doubao', 'codebuddy', 'codearts', 'opencowork',
+]
 export const LOCAL_AGENT_LABEL: Readonly<Record<LocalAgent, string>> = {
   'copilot-vscode': 'Copilot VS Code', 'copilot-cli': 'Copilot CLI', doubao: 'Doubao',
   codebuddy: 'CodeBuddy Code', codearts: 'CodeArts', opencowork: 'openCoWork',
@@ -38,6 +48,17 @@ const pickerSourceSettingsSchema = z.object({
 })
 export type PickerSourceSettings = z.infer<typeof pickerSourceSettingsSchema>
 export { pickerSourceSettingsSchema }
+
+/** The stored row count that means "not chosen by the user". */
+export const DEFAULT_PICKER_LIMIT = 6
+/**
+ * Rows one `@` menu group shows before it is expanded.
+ * @param limit - the group's stored row count; any other number than the default is the user's own and always applies.
+ * @param searching - whether the user typed a search.
+ */
+export function pickerRows(limit: number, searching: boolean): number {
+  return limit === DEFAULT_PICKER_LIMIT && !searching ? 3 : limit
+}
 
 /** Settings a registered group starts with until the user changes them. */
 export function defaultGroupSettings(order: number, aliases: readonly string[] = []): PickerSourceSettings {
@@ -82,17 +103,17 @@ export type PickerDisplayMode = PickerSettings['displayMode']
 export const inputRenderModeSchema = z.enum(['pill', 'raw-text'])
 export type InputRenderMode = z.infer<typeof inputRenderModeSchema>
 
-/** Defaults used before the user saves the General section. */
+/** Defaults used before the user saves the General section. Groups of other plugins start at 50, so commands and skills stay last. */
 export function defaultPickerSettings(): PickerSettings {
   return {
     displayMode: 'collapse',
     iconStyle: 'minimal',
     iconColor: '#4176e6',
-    commands: { enabled: true, order: 0, limit: 6, maxCandidates: 50, sort: 'updated', shortcut: '', aliases: ['command'] },
-    skills: { enabled: true, order: 5, limit: 6, maxCandidates: 50, sort: 'updated', shortcut: '', aliases: ['skill'] },
+    commands: { enabled: true, order: 90, limit: 6, maxCandidates: 50, sort: 'updated', shortcut: '', aliases: ['command'] },
+    skills: { enabled: true, order: 95, limit: 6, maxCandidates: 50, sort: 'updated', shortcut: '', aliases: ['skill'] },
     files: { enabled: true, order: 10, limit: 6, maxCandidates: 50, sort: 'updated', shortcut: '', aliases: ['file'] },
     sessions: { enabled: true, order: 20, limit: 6, maxCandidates: 50, sort: 'updated', shortcut: '', aliases: ['session'] },
-    agents: { showImport: true, showSummary: false, skipConfirmation: false, enabled: true, order: 25, limit: 6, maxCandidates: 50, sort: 'updated', shortcut: '', aliases: ['agent', 'cc', 'claude-code', 'codex', 'cursor', 'gemini-cli', 'qoder', 'reasonix', 'openclaw', 'hermes', 'pi', 'omp', 'grokbuild', 'grok-build', 'kimi-cli', 'kimi-code', 'opencode', 'mimocode', 'mimo', 'zcode'] },
+    agents: { showImport: true, showSummary: false, skipConfirmation: false, enabled: true, order: 15, limit: 6, maxCandidates: 50, sort: 'updated', shortcut: '', aliases: ['agent', 'cc', 'claude-code', 'codex', 'cursor', 'gemini-cli', 'qoder', 'reasonix', 'openclaw', 'hermes', 'pi', 'omp', 'grokbuild', 'grok-build', 'kimi-cli', 'kimi-code', 'opencode', 'mimocode', 'mimo', 'zcode'] },
     conversations: { enabled: true, order: 30, limit: 6, maxCandidates: 50, sort: 'updated', shortcut: '', aliases: ['chat'] },
     drives: { enabled: true, order: 35, limit: 6, maxCandidates: 50, sort: 'updated', shortcut: '', aliases: ['drive'] },
     plugins: { enabled: true, order: 40, limit: 6, maxCandidates: 50, sort: 'updated', shortcut: '', aliases: ['plugin'], onlyLive: false, showDeepSeek: true },
@@ -131,7 +152,7 @@ export const settingsRecordSchema = z.object({
   /** Null keeps all web-chat history; old settings default to that upgrade-safe behavior. */
   syncHistoryDays: z.number().int().min(1).max(36500).nullable().default(null),
   enabledProviders: z.array(providerSchema).default(['chatgpt', 'claude', 'gemini', 'deepseek', 'grok', 'kimi']),
-  enabledAgents: z.array(localAgentSchema).default([...ALL_LOCAL_AGENTS]),
+  enabledAgents: z.array(localAgentSchema).default([...DEFAULT_ENABLED_AGENTS]),
   /** One optional additional transcript root per local Agent. */
   agentDirectories: z.partialRecord(localAgentSchema, z.string().max(4096)).optional(),
   /**
@@ -148,4 +169,21 @@ export const settingsRecordSchema = z.object({
 })
 export type SettingsRecord = z.infer<typeof settingsRecordSchema>
 
+/** Web-chat settings of a new installation: no web platform is on until the user connects one. */
+export function defaultSettingsRecord(): SettingsRecord {
+  return {
+    opencliPath: 'opencli', profile: '', cloudDriveDownloadDirectory: '', detailConcurrency: 8,
+    autoSync: false, syncOnStartup: false, autoSyncMinutes: 60, historyMode: 'metadata-only', syncHistoryDays: null,
+    enabledProviders: [], enabledAgents: [...DEFAULT_ENABLED_AGENTS], includeThinking: false, inputRenderMode: 'pill',
+  }
+}
 
+/** How far the first-run guide got. `none`: never opened. */
+export const guideStateSchema = z.enum(['none', 'started', 'finished', 'skipped'])
+export type GuideState = z.infer<typeof guideStateSchema>
+export const onboardingStatusSchema = z.object({
+  /** Nothing saved and no chat synced. Absent while stored data is still loading: ask again later. */
+  fresh: z.boolean().optional(),
+  guide: guideStateSchema,
+})
+export type OnboardingStatus = z.infer<typeof onboardingStatusSchema>

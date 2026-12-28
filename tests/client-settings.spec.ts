@@ -95,7 +95,8 @@ describe('settings source registration guard', () => {
       opencliPath: 'opencli', profile: '', detailConcurrency: 2, autoSync: false,
       autoSyncMinutes: 60, historyMode: 'metadata-only', picker: saved,
     })
-    expect(value.picker).toEqual(defaultPickerSettings())
+    // The missing group gets the place it had among the orders saved with that record.
+    expect(value.picker).toEqual({ ...defaultPickerSettings(), agents: { ...defaultPickerSettings().agents, order: 25 } })
   })
 
   it('treats an unchanged picker returned by an unrelated settings save as equal', () => {
