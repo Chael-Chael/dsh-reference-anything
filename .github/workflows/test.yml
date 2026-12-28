@@ -1,9 +1,25 @@
 name: Cross-platform tests
 
+# Changes that touch only the files excluded here cannot affect typecheck, tests or
+# build. docs/release/** stays in: a test and the client build read it.
 on:
   pull_request:
+    paths:
+      - '**'
+      - '!*.md'
+      - '!docs/**'
+      - 'docs/release/**'
+      - '!design-system/**'
+      - '!images/*.gif'
   push:
     branches: [main]
+    paths:
+      - '**'
+      - '!*.md'
+      - '!docs/**'
+      - 'docs/release/**'
+      - '!design-system/**'
+      - '!images/*.gif'
   workflow_dispatch:
 
 permissions:
