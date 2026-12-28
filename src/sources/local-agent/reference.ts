@@ -32,17 +32,31 @@ function rootsOf(ctx: Context, agent: LocalAgent): LocalRoot[] {
 }
 
 /** The local id for a conversation the scanner found, or undefined when it lies outside every scan location. */
-export function localIdForTarget(ctx: Context, format: string, path: string, sessionId: string): string | undefined {
+export function localIdForTarget(ctx: Context, format: string, path: string, sessionId: string, roots: RootsOf = agent => rootsOf(ctx, agent)): string | undefined {
   const agent = agentKind(format) as LocalAgent
   if (!ALL_LOCAL_AGENTS.includes(agent)) return undefined
-  return localIdFor(agent, rootsOf(ctx, agent), { path, sessionId })
+  return localIdFor(agent, roots(agent), { path, sessionId })
+}
+
+type RootsOf = (agent: LocalAgent) => readonly LocalRoot[]
+/**
+ * Scan locations looked up once per Agent. Only for one synchronous pass over a
+ * listing: resolving them takes longer than everything else a row needs.
+ */
+function rootsOnce(ctx: Context): RootsOf {
+  const known = new Map<LocalAgent, LocalRoot[]>()
+  return agent => {
+    let roots = known.get(agent)
+    if (!roots) { roots = rootsOf(ctx, agent); known.set(agent, roots) }
+    return roots
+  }
 }
 
 /** Map the older local wire forms (`local-agent` chat-import ids, `dsh-local:` locators) to a local id. */
-function claimLegacy(ctx: Context, id: string): string | undefined {
+function claimLegacy(ctx: Context, id: string, roots?: RootsOf): string | undefined {
   if (decodeLocalId(id)) return id
   const target = chatImportTarget(id)
-  if (target) return localIdForTarget(ctx, target.format, target.path, target.sessionId)
+  if (target) return localIdForTarget(ctx, target.format, target.path, target.sessionId, roots)
   if (id.startsWith('dsh-local:')) {
     const locator = decodeLocalLocator(id)
     return localIdForTarget(ctx, locator.source, locator.path, locator.sessionId)
@@ -115,12 +129,13 @@ export function localReferencePlugin(ctx: Context): ReferenceSourcePlugin {
     if (!found) throw referenceError('SOURCE_UNAVAILABLE', 'Local Agent discovery is unavailable.')
     return found
   }
-  const listing = async (cwd: string, agent: LocalAgent | undefined, signal: AbortSignal) => {
-    const directory = await service().referenceDirectory(cwd, agent ? scanFormat(agent) : undefined, signal)
+  const listing = async (cwd: string, agent: LocalAgent | undefined, signal: AbortSignal, sessionId?: string) => {
+    const directory = await service().referenceDirectory(cwd, agent ? scanFormat(agent) : undefined, signal, sessionId)
+    const roots = rootsOnce(ctx)
     const rows: Array<{ id: string; title: string; updatedAt?: number; cwd?: string; kind: string }> = []
     const seen = new Set<string>()
     for (const item of directory.items) {
-      const id = claimLegacy(ctx, item.ref.id)
+      const id = claimLegacy(ctx, item.ref.id, roots)
       if (!id || seen.has(id)) continue
       seen.add(id)
       rows.push({ id, title: item.label, kind: decodeLocalId(id)!.agent, ...(item.updatedAt !== undefined ? { updatedAt: item.updatedAt } : {}), ...(item.cwd ? { cwd: item.cwd } : {}) })
@@ -165,7 +180,8 @@ export function localReferencePlugin(ctx: Context): ReferenceSourcePlugin {
     async ungated(id, call) {
       const value = decodeLocalId(id)
       if (!value) return false
-      const { rows } = await listing(call.cwd, value.agent, call.signal)
+      // Only rows of this session can match, so the rest of the Agent's history is not prepared.
+      const { rows } = await listing(call.cwd, value.agent, call.signal, sessionOf(value))
       return rows.some(row => row.id === id && !!row.cwd && samePath(row.cwd, call.cwd))
     },
   })
