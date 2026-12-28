@@ -70,7 +70,7 @@ it.each(['opencode', 'mimocode', 'kilocode', 'teleagent', 'zcode', 'hermes', 'go
   const path = join(dir, 'sessions.db')
   const plural = ['hermes', 'goose', 'crush'].includes(format)
   const db = new DatabaseSync(path)
-  db.exec(`CREATE TABLE ${plural ? 'sessions' : 'session'} (id TEXT); CREATE TABLE ${plural ? 'messages' : 'message'} (session_id TEXT); INSERT INTO ${plural ? 'sessions' : 'session'} VALUES ('sample');`)
+  db.exec(`BEGIN; CREATE TABLE ${plural ? 'sessions' : 'session'} (id TEXT); CREATE TABLE ${plural ? 'messages' : 'message'} (session_id TEXT); INSERT INTO ${plural ? 'sessions' : 'session'} VALUES ('sample'); COMMIT;`)
   db.close()
   await hidden({ format, path, sessionId: 'sample' })
 })
