@@ -494,13 +494,15 @@ export function apply(ctx: ClientContext): void {
   }, 'reference-anything.client.update-menu')
   /** Why a sync would only fail. Chats that were read before keep their sync row: opening the browser is enough for them. */
   const missingConnection = (): 'platform' | 'setup' | undefined => {
-    const { settings: { enabledProviders, tokenAccounts }, health, stats, loading } = scope.getSnapshot()
+    const { settings: { enabledProviders, tokenAccounts }, health, loading } = scope.getSnapshot()
     if (loading) return undefined
     if (enabledProviders.length === 0) return 'platform'
-    if (!health || enabledProviders.some(provider => tokenAccounts?.[provider as keyof typeof tokenAccounts])) return undefined
-    if (!health.version || !health.opencliCompatible) return 'setup'
-    const read = stats?.some(row => enabledProviders.includes(row.provider) && Boolean(row.lastSyncedAt))
-    return !read && health.extensionState === 'disconnected' ? 'setup' : undefined
+    if (!health || enabledProviders.every(provider => tokenAccounts?.[provider as keyof typeof tokenAccounts])) return undefined
+    if (!health.version || !health.opencliCompatible || health.extensionState === 'disconnected' || health.extensionCompatible === false) return 'setup'
+    return undefined
+  }
+  const openConnectionGuide = (missing: ReturnType<typeof missingConnection>) => {
+    firstRun?.open('connect', missing === 'setup' ? scope.getSnapshot().settings.enabledProviders : [])
   }
   let sourceDisposers: Array<() => void> = []
   let appliedPicker: PickerSettings | undefined
@@ -567,9 +569,13 @@ export function apply(ctx: ClientContext): void {
     }, t, optionsFor('conversations'), {
         health: () => scope.getSnapshot().health,
         healthCheck: () => ({ pending: quickHealthPending, error: quickHealthError }),
-        sync: () => startSync(scope.getSnapshot().settings.enabledProviders, 'incremental'),
+        sync: async () => {
+          const missing = missingConnection()
+          if (missing) { openConnectionGuide(missing); return }
+          if (window.confirm(t('firstRun.menuSyncConfirm'))) await startSync(scope.getSnapshot().settings.enabledProviders, 'incremental')
+        },
         missing: missingConnection,
-        connect: () => { firstRun?.open('connect', missingConnection() === 'setup' ? scope.getSnapshot().settings.enabledProviders : []) },
+        connect: () => { openConnectionGuide(missingConnection()) },
         status: () => scope.getSnapshot().sync,
         lastSyncedAt: () => lastSyncFinishedAt ?? scope.getSnapshot().stats
           ?.map(row => row.lastSyncedAt).filter(Boolean)

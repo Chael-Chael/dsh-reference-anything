@@ -84,11 +84,9 @@ async function mount({ fresh = true, guide = 'none', settings = {}, agents = [],
     teardown.push(() => { root.unmount() })
     await act(async () => { if (Step) root.render(createElement(Step, { complete })) })
   }
-  const connectRow = async () => {
-    const rows = await sources.get('External conversations')?.candidates({ sessionId: 's1' as never }, { query: '', position: 'inline', drilled: false, signal: new AbortController().signal })
-    return rows?.find(row => row.name === en['firstRun.menuConnect'])
-  }
-  return { host, sources, bail, startSession, complete, showStep, connectRow, registered: () => Step !== undefined, draft: (text: string) => { controller.track(text, text.length, { tier: 'plain' }, 7) } }
+  const menuRows = () => sources.get('External conversations')?.candidates({ sessionId: 's1' as never }, { query: '', position: 'inline', drilled: false, signal: new AbortController().signal })
+  const connectRow = async () => (await menuRows())?.find(row => row.name === en['firstRun.menuConnect'])
+  return { host, sources, bail, startSession, complete, showStep, menuRows, connectRow, registered: () => Step !== undefined, draft: (text: string) => { controller.track(text, text.length, { tier: 'plain' }, 7) } }
 }
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
 const text = () => dialog()?.textContent ?? ''
@@ -220,7 +218,7 @@ it('says so when no project is open, and stays open', async () => {
   } finally { vi.useRealTimers() }
 })
 
-it('opens the connection steps from the menu row, and shows the sync row to users whose chats were read', async () => {
+it('opens connection steps when setup is missing, even with cached chats', async () => {
   const fresh = await mount({ fresh: false })
   const row = await fresh.connectRow()
   await act(async () => { fresh.sources.get('External conversations')!.onPick({ candidate: row!, session: { sessionId: 's1' } } as never) })
@@ -231,7 +229,23 @@ it('opens the connection steps from the menu row, and shows the sync row to user
   expect(fresh.host.guide).toBe('none')
 
   const chats = [{ provider: 'claude', conversations: 3, lastSyncedAt: '2026-01-01T00:00:00.000Z', status: 'ready' }]
-  expect(await (await mount({ fresh: false, settings: { enabledProviders: ['claude'] }, stats: chats, health: NO_EXTENSION })).connectRow()).toBeUndefined()
+  expect(await (await mount({ fresh: false, settings: { enabledProviders: ['claude'] }, stats: chats, health: NO_EXTENSION })).connectRow()).toBeDefined()
   expect(await (await mount({ fresh: false, settings: { enabledProviders: ['claude'] }, health: NO_EXTENSION })).connectRow()).toBeDefined()
   expect(await (await mount({ fresh: false, settings: { enabledProviders: ['claude'] }, stats: chats, health: { ...HEALTHY, version: '' } })).connectRow()).toBeDefined()
+})
+
+it('asks for confirmation before the sync row starts a job', async () => {
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+  vi.stubGlobal('confirm', confirm)
+  const run = await mount({ fresh: false, settings: { enabledProviders: ['claude'] } })
+  const row = (await run.menuRows())?.[0]
+  expect(row?.name).toContain(en['menu.syncAll'])
+  const pickSync = async () => act(async () => {
+    run.sources.get('External conversations')!.onPick({ candidate: row!, session: { sessionId: 's1' } } as never)
+  })
+  await pickSync()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(run.host.calls).not.toContain('syncStart')
+  await pickSync()
+  expect(run.host.calls.filter(call => call === 'syncStart')).toHaveLength(1)
 })

@@ -351,6 +351,7 @@ export const zh = {
   'suggest.lead': '相关历史', 'suggest.aria': '相关的外部历史对话', 'suggest.insertTitle': '引用 {label}', 'suggest.dismiss': '不再推荐 {label}',
   // First-run guide.
   'firstRun.menuConnect': '连接 ChatGPT、Claude 等网页对话',
+  'firstRun.menuSyncConfirm': '现在同步已启用的网页对话吗？',
   'firstRun.sourcesTitle': '选择可以引用的来源', 'firstRun.connectTitle': '连接网页对话', 'firstRun.tryTitle': '试一次',
   'firstRun.skip': '跳过', 'firstRun.continue': '继续', 'firstRun.later': '以后再说', 'firstRun.connect': '连接',
   'firstRun.progress': '第 {page} 步，共 {pages} 步', 'firstRun.detail': '详情',
@@ -477,6 +478,7 @@ export const en: Record<keyof typeof zh, string> = {
   'suggest.lead': 'Related', 'suggest.aria': 'Related outside conversations', 'suggest.insertTitle': 'Reference {label}', 'suggest.dismiss': 'Stop suggesting {label}',
   // First-run guide.
   'firstRun.menuConnect': 'Connect ChatGPT, Claude and other web chats',
+  'firstRun.menuSyncConfirm': 'Sync the enabled web chats now?',
   'firstRun.sourcesTitle': 'Choose what you can reference', 'firstRun.connectTitle': 'Connect web chats', 'firstRun.tryTitle': 'Try it',
   'firstRun.skip': 'Skip', 'firstRun.continue': 'Continue', 'firstRun.later': 'Not now', 'firstRun.connect': 'Connect',
   'firstRun.progress': 'Step {page} of {pages}', 'firstRun.detail': 'Details',
