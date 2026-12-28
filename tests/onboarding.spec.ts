@@ -90,6 +90,8 @@ describe('guide state', () => {
     const remote = new ReferenceAnythingRemote(ctx)
     expect(remote.onboardingGet()).toEqual({ guide: 'none' })
     expect(await remote.onboardingSet({ guide: 'skipped' })).toMatchObject({ guide: 'skipped' })
+    // A second tab can finish sending its start request after this tab skipped the guide.
+    await remote.onboardingSet({ guide: 'started' })
     expect(remote.onboardingGet().guide).toBe('skipped')
     expect(memorySettings(onboardingSchema, { guide: 'none' }).get()).toEqual({ guide: 'none' })
   })

@@ -134,3 +134,6 @@
 - [ ] 丢弃已不需要的 worktree 分支 `claude/jolly-bose-a8cdc6`（内容已在主目录，见上方 DeepSeek 附件项；删除前确认）
 
 - [ ] 清理旧 session zip 与 `.codex-tmp/local-protocol-web/` 解压目录（清单见[任务](tasks/local-reference-protocol.md)，删除前确认）
+
+- [x] 2026-12-28 合并首次引导和设置，见 tests/onboarding.spec.ts 和 .codex-tmp/swarm/reports/connect.png。
+- [~] 3081 实测首屏 Agent 统计等待超过 40 秒，待排查。

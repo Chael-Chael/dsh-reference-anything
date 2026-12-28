@@ -84,9 +84,17 @@ export class ReferenceAnythingRemote extends TypertRemoteService {
     return { ...(fresh === undefined ? {} : { fresh }), guide: this.owned.onboarding.get().guide }
   }
 
-  /** Remember how far the first-run guide got. */
+  private guideWrites = Promise.resolve()
+
+  /** Serialize writes so a delayed start cannot reopen a dismissed guide. */
   async onboardingSet(input: { guide: GuideState }): Promise<OnboardingStatus> {
-    await this.owned.onboarding.update({ guide: input.guide })
+    const write = this.guideWrites.then(async () => {
+      const current = this.owned.onboarding.get().guide
+      if (current === 'finished' || current === 'skipped') return
+      await this.owned.onboarding.update({ guide: input.guide })
+    })
+    this.guideWrites = write.catch(() => {})
+    await write
     return this.onboardingGet()
   }
 
