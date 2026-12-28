@@ -1,9 +1,7 @@
+# EXPERIMENT ONLY: never merge.
 name: Cross-platform tests
 
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -39,6 +37,7 @@ jobs:
           fetch || { sleep 5 && fetch; } || { sleep 10 && fetch; }
           git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node -e "const fs=require('fs'),f='src/web-chat-token.ts',a='await import(\'@napi-rs/keyring\')',b='/** Native binding loads only';let s=fs.readFileSync(f,'utf8');if(!s.includes(a)||!s.includes(b))throw 1;s=s.replace(a,'await (keyring ??= import(\'@napi-rs/keyring\'))').replace(b,'let keyring: Promise<typeof import(\'@napi-rs/keyring\')> | undefined\n'+b);fs.writeFileSync(f,s)"
       # Runner images ship Node 24, but setup-node takes 5-9 s on Windows even then.
       - &node
         name: Use the preinstalled Node 24
@@ -97,3 +96,41 @@ jobs:
         run: pnpm run typecheck
       - name: Build
         run: pnpm run build
+
+  baseline:
+    name: Baseline (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply the pending token-store fix
+        shell: bash
+        run: |
+          node -e "const fs=require('fs'),f='src/web-chat-token.ts',a='await import(\'@napi-rs/keyring\')',b='/** Native binding loads only';let s=fs.readFileSync(f,'utf8');if(!s.includes(a)||!s.includes(b))throw 1;s=s.replace(a,'await (keyring ??= import(\'@napi-rs/keyring\'))').replace(b,'let keyring: Promise<typeof import(\'@napi-rs/keyring\')> | undefined\n'+b);fs.writeFileSync(f,s)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.22.0'
+          run_install: false
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm run typecheck
+      - name: Tests (including explicit skip results)
+        run: pnpm exec vitest run --reporter=verbose --reporter=junit --outputFile.junit=test-results.xml
+      - name: Build
+        run: pnpm run build
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-results-${{ matrix.os }}
+          path: test-results.xml
+          if-no-files-found: warn
+          retention-days: 14
