@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { InvocationDescriptor } from '@deepseek-ai/dsh-typert-protocol'
-import { localAgentSchema, providerSchema, settingsRecordSchema } from './wire.ts'
+import { guideStateSchema, localAgentSchema, onboardingStatusSchema, providerSchema, settingsRecordSchema } from './wire.ts'
 
 /**
  * One local-agent transcript as the `@` menu sees it.
@@ -187,6 +187,8 @@ export const CORE_INVOCATIONS: readonly InvocationDescriptor[] = [
   descriptor(CORE, 'installUpdate', [], strict('PackageUpdateResult', packageUpdateResultSchema), true),
   descriptor(CORE, 'settingsGet', [], strict('Settings', settingsRecordSchema)),
   descriptor(CORE, 'settingsUpdate', [{ name: 'settings', wire: 'settings', source: 'json', codec: strict('Settings', settingsRecordSchema) }], strict('Settings', settingsRecordSchema)),
+  descriptor(CORE, 'onboardingGet', [], strict('OnboardingStatus', onboardingStatusSchema)),
+  descriptor(CORE, 'onboardingSet', [{ name: 'input', wire: 'input', source: 'json', codec: strict('OnboardingInput', z.object({ guide: guideStateSchema }).strict()) }], strict('OnboardingStatus', onboardingStatusSchema)),
   descriptor(CORE, 'sources', [], strict('SourceIds', z.array(z.string())), true),
   descriptor(CORE, 'referenceCatalog', [{ name: 'input', wire: 'input', source: 'json', codec: strict('ReferenceMenuSourceInput', menuSourceInput) }], strict('ReferenceMenuCatalog', referenceMenuCatalogSchema), true),
   descriptor(CORE, 'referenceSearch', [{ name: 'input', wire: 'input', source: 'json', codec: strict('ReferenceMenuSearchInput', menuSearchInput) }], strict('ReferenceMenuItem[]', z.array(referenceMenuItemSchema)), true),

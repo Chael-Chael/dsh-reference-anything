@@ -26,6 +26,8 @@ const SIGNATURES: Readonly<Record<string, string>> = {
   syncCancel: 'syncCancel(input: JobInput): boolean',
   settingsGet: 'settingsGet(): Settings',
   settingsUpdate: 'settingsUpdate(settings: Settings): Promise<Settings>',
+  onboardingGet: 'onboardingGet(): OnboardingStatus',
+  onboardingSet: 'onboardingSet(input: OnboardingInput): Promise<OnboardingStatus>',
   browse: 'browse(input: BrowseInput): BrowsePage',
   deleteConversation: 'deleteConversation(input: DeleteInput): Promise<boolean>',
   storageStats: 'storageStats(): StorageStats',

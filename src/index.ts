@@ -135,6 +135,11 @@ export default class ReferenceRuntime extends Service {
   /** Ids of loaded sources that declared settings. */
   settingsIds(): string[] { return this.settingsRegistry.ids() }
 
+  /** What the core itself knows about stored settings; see {@link SourceSettingsRegistry.untouched}. */
+  storedSettings(): { untouched: boolean | undefined; legacy: Readonly<Record<string, unknown>> | undefined } {
+    return { untouched: this.settingsRegistry.untouched(), legacy: this.settingsRegistry.legacyRecord() }
+  }
+
   /** Hand over the settings object saved before sources owned their settings; kept once. */
   publishLegacySettings(record: Readonly<Record<string, unknown>>): Promise<void> {
     return this.settingsRegistry.publishLegacy(record)

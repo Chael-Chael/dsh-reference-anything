@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { isTokenProvider, readToken, tokenEntry, createWebChatClient, type TokenProvider } from '../../web-chat-token.ts'
 import type { ProviderTurnRow } from '../../store/store.ts'
 import { ReferenceAnythingError } from '../../errors.ts'
+import { untouchedRecord } from '../../onboarding.ts'
 import { parseProviderQuery } from '../../search.ts'
 import { validateDownloadDirectory } from '../../download-directory.ts'
 import type {} from '../../index.ts'
@@ -305,6 +306,11 @@ export default class WebChatHistoryService extends Service implements ReferenceS
   syncStates() { return this.store.syncStateSummary() }
 
   getSettings(): SettingsRecord { return this.store.settings }
+  /** Whether the user never changed a setting here nor synced a chat. */
+  untouched(): boolean {
+    return [...this.store.conversations.entries()].length === 0 && [...this.store.syncStates.entries()].length === 0
+      && untouchedRecord(this.store.settings)
+  }
   async restartDaemon(signal?: AbortSignal): Promise<boolean> {
     const runner = this.runner()
     await runner.restartDaemon(signal)
@@ -419,7 +425,9 @@ export default class WebChatHistoryService extends Service implements ReferenceS
         try { await entry.setPassword(JSON.stringify({ token, accountScope })) }
         catch { throw new Error('Could not save the credential to the system keyring; no plaintext copy was saved') }
         this.tokenControllers.get(provider)?.abort()
-        try { await this.store.setSettings({ ...this.store.settings, tokenAccounts: { ...this.store.settings.tokenAccounts, [provider]: id } }) }
+        const { enabledProviders } = this.store.settings
+        // Connecting an account is what switches its platform on, and only that one.
+        try { await this.store.setSettings({ ...this.store.settings, enabledProviders: [...new Set([...enabledProviders, provider])], tokenAccounts: { ...this.store.settings.tokenAccounts, [provider]: id } }) }
         catch (error) { if (!previousId) await entry.deletePassword(); throw error }
       }
       this.tokenControllers.set(provider, new AbortController())

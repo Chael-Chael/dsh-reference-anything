@@ -10,6 +10,9 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
 
+/** Stored under `settings` but not a choice about how anything behaves. */
+const BOOKKEEPING: ReadonlySet<string> = new Set(['onboarding'])
+
 /** How a stored value came to be; only a user save is final. */
 const originSchema = z.enum(['legacy', 'user'])
 const storedSettingsSchema = z.object({ origin: originSchema, value: z.unknown() })
@@ -119,8 +122,21 @@ export class SourceSettingsRegistry {
     return { handle, dispose: () => { if (this.entries.get(id) === entry) this.entries.delete(id) } }
   }
 
-  /** Ids with settings currently defined, in definition order. */
-  ids(): string[] { return [...this.entries.keys()] }
+  /**
+   * Whether no source's settings were ever saved by the user.
+   * @returns undefined while storage is not attached, because stored values are then unknown.
+   */
+  untouched(): boolean | undefined {
+    if (!this.domain) return undefined
+    for (const [id, row] of this.domain.table('settings').entries()) if (row.origin === 'user' && !BOOKKEEPING.has(id)) return false
+    return true
+  }
+
+  /** The settings object saved before sources owned theirs, once it is known. */
+  legacyRecord(): Readonly<Record<string, unknown>> | undefined { return this.legacy }
+
+  /** Ids of sources with settings currently defined, in definition order. */
+  ids(): string[] { return [...this.entries.keys()].filter(id => !BOOKKEEPING.has(id)) }
 
   /** Current value of one source's settings, if that source is loaded. */
   value(id: string): unknown { return this.entries.get(id)?.value }

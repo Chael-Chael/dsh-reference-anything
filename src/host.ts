@@ -4,10 +4,12 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { REMOTE_SERVICE_KEYS } from './contract.ts'
 import { LOCAL_PLUGIN_SETTINGS_ID, type LocalPluginSettings } from './local-plugin-settings.ts'
 import { defaultMenuSettings, menuSettingsSchema, type MenuSettings } from './menu-settings.ts'
+import { isFreshInstall, onboardingSchema, type OnboardingRecord } from './onboarding.ts'
 import { memorySettings, type SourceSettingsHandle } from './settings.ts'
 import { referenceAnythingDomainSpec, settingsRecordSchema, type SettingsRecord } from './store/spec.ts'
 import { PACKAGE_NAME, PackageUpdateManager, type PackageUpdateResult, type PackageUpdateStatus } from './update.ts'
 import { ReferenceAnythingError } from './errors.ts'
+import type { GuideState, OnboardingStatus } from './wire.ts'
 import { MENU_CATALOG_MAX, type ReferenceMenuCatalog, type ReferenceMenuItem, type ReferenceMenuSource } from './reference-source.ts'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -19,6 +21,7 @@ import type {} from './sources/cloud-drive/index.ts'
 /** Settings handles owned by the plugin that mounts this Remote. */
 export interface RemoteSettings {
   readonly menu: SourceSettingsHandle<MenuSettings>
+  readonly onboarding: SourceSettingsHandle<OnboardingRecord>
 }
 
 export class ReferenceAnythingRemote extends TypertRemoteService {
@@ -29,6 +32,7 @@ export class ReferenceAnythingRemote extends TypertRemoteService {
     super(ctx, REMOTE_SERVICE_KEYS.core)
     this.owned = owned ?? {
       menu: memorySettings(menuSettingsSchema, defaultMenuSettings()),
+      onboarding: memorySettings(onboardingSchema, { guide: 'none' }),
     }
     this.packageUpdates = packageUpdates ?? createPackageUpdates(ctx)
   }
@@ -72,6 +76,18 @@ export class ReferenceAnythingRemote extends TypertRemoteService {
       throw new ReferenceAnythingError('wait for the current conversation sync to finish before updating', 'REFERENCE_SYNC_IN_PROGRESS')
     }
     return this.packageUpdates.update(signal)
+  }
+
+  /** Whether this is a new installation, and how far the first-run guide got. */
+  onboardingGet(): OnboardingStatus {
+    const fresh = isFreshInstall(this.ctx.get('references')?.storedSettings(), this.ctx.get('referenceChatHistory')?.untouched())
+    return { ...(fresh === undefined ? {} : { fresh }), guide: this.owned.onboarding.get().guide }
+  }
+
+  /** Remember how far the first-run guide got. */
+  async onboardingSet(input: { guide: GuideState }): Promise<OnboardingStatus> {
+    await this.owned.onboarding.update({ guide: input.guide })
+    return this.onboardingGet()
   }
 
   /**

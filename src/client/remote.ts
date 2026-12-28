@@ -1,6 +1,6 @@
 import type { RemoteResult, TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { CORE_INVOCATIONS, DRIVE_INVOCATIONS, LOCAL_AGENT_INVOCATIONS, LOCAL_PLUGIN_INVOCATIONS, REMOTE_PACKAGES, REMOTE_SERVICE_KEYS, WEB_CHAT_INVOCATIONS } from '../contract.ts'
-import type { ChatProvider, LocalAgent, SettingsRecord } from '../wire.ts'
+import type { ChatProvider, GuideState, LocalAgent, OnboardingStatus, SettingsRecord } from '../wire.ts'
 import type { ChatImportCompatibility } from '../chat-import-compatibility.ts'
 import type { ReferenceMenuCatalog, ReferenceMenuItem } from '../reference-source.ts'
 
@@ -159,6 +159,8 @@ export interface ReferenceAnythingRemoteFace {
   syncCancel(input: { jobId: string }): Promise<RemoteResult<boolean>>
   settingsGet(): Promise<RemoteResult<SettingsRecord>>
   settingsUpdate(settings: SettingsRecord): Promise<RemoteResult<SettingsRecord>>
+  onboardingGet(): Promise<RemoteResult<OnboardingStatus>>
+  onboardingSet(input: { guide: GuideState }): Promise<RemoteResult<OnboardingStatus>>
   openDownloadDirectory(signal?: AbortSignal): Promise<RemoteResult<boolean>>
   browse(input: { query: string; provider?: ChatProvider; limit: number; offset: number }, signal?: AbortSignal): Promise<RemoteResult<BrowsePage>>
   deleteConversation(input: { uriId: string }, signal?: AbortSignal): Promise<RemoteResult<boolean>>
