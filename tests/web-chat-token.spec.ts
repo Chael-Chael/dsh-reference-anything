@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -7,6 +7,7 @@ import { WebChatTokenClient } from '../src/web-chat-token.ts'
 import { OpenCliRunner } from '../src/opencli.ts'
 import { projectRemoteTurns } from '../src/sources/web-chat/index.ts'
 import deepseekFiles from './fixtures/web-chat/deepseek-history-files.json' with { type: 'json' }
+import { removeTemp } from './helpers/temp.ts'
 
 const scope = (provider: string, identity = 'account') => createHash('sha256').update(`${provider}\0${identity}`).digest('hex')
 const json = (body: unknown, status = 200) => Response.json(body, { status })
@@ -86,7 +87,7 @@ describe('web chat token transport', () => {
         .run('attachment', [locator, '--maxBytes', '10', '--output', join(dir, 'x')], scope('kimi'))).rejects.toMatchObject({ code: 'OPENCLI_CONFIGURATION' })
       await expect(client.run('attachment', ['https://files.deepseeksvc.com.evil.example/x', '--maxBytes', '10', '--output', join(dir, 'y')], scope('deepseek')))
         .rejects.toMatchObject({ code: 'OPENCLI_CONFIGURATION' })
-    } finally { await rm(dir, { recursive: true, force: true }) }
+    } finally { await removeTemp(dir) }
   })
 
   it('reads Kimi paginated messages in chronological order without a browser', async () => {

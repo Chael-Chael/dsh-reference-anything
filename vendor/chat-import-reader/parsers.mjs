@@ -3561,7 +3561,7 @@ function convertOpencoworkJson(raw, args = {}) {
     version: SESSION_FORMAT_VERSION,
     id: sessionId,
     createdAt: args.createdAt ?? (Number.isFinite(session.createdAt) ? session.createdAt : null) ?? firstMessageTime ?? Date.now(),
-    sourceId: stableId
+    sourceId: sourceId || stableId
   };
   if (typeof session.cwd === "string" && session.cwd) meta.cwd = session.cwd;
   const explicit = typeof session.title === "string" ? session.title.trim() : "";
@@ -11085,8 +11085,8 @@ function messagesOf(db, read, sessionId) {
     };
   });
 }
-function readOpencoworkDb(dbPath) {
-  return readOptionalDb(dbPath, readRows, (db, read) => read.rows.map((row) => {
+function readOpencoworkDb(dbPath, sessionIds) {
+  return readOptionalDb(dbPath, readRows, (db, read) => read.rows.filter((row) => !sessionIds || sessionIds.includes(row.id)).map((row) => {
     const summary = summaryOf2(row, read);
     return {
       ...summary,
@@ -11096,8 +11096,8 @@ function readOpencoworkDb(dbPath) {
   }));
 }
 var NOT_OPENCOWORK_DB = "\u4E0D\u662F openCoWork / NextCoWork \u4F1A\u8BDD\u5E93\uFF08\u4E24\u4EE3 sessions/messages \u5173\u952E\u5217\u5747\u4E0D\u5339\u914D\uFF09: ";
-function readOpencoworkDbOrThrow(path) {
-  const sessions = readOpencoworkDb(path);
+function readOpencoworkDbOrThrow(path, sessionIds) {
+  const sessions = readOpencoworkDb(path, sessionIds);
   if (!sessions) throw new Error(NOT_OPENCOWORK_DB + path);
   return sessions;
 }
@@ -11105,7 +11105,7 @@ var convertOne = (args, path) => (session) => convertOpencoworkJson(JSON.stringi
 var DB_CANDIDATES = [["data.db"], ["data", "nextcowork.db"], ["nextcowork.db"]];
 async function previewOpencoworkFile(ctx, target, args) {
   const path = target.displayPath || ctx.fs.processPath(target);
-  const sessions = readOpencoworkDbOrThrow(path);
+  const sessions = readOpencoworkDbOrThrow(path, sessionSelection(args));
   const results = previewSessionSet(sessions, {
     path,
     args,

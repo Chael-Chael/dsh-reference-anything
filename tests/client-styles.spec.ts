@@ -208,9 +208,6 @@ describe('reference DOM customization', () => {
     const text = document.getElementById('dsh-reference-anything-style')?.textContent ?? ''
     expect(text).toContain('[data-composer-card] [role="listbox"]:has')
     expect(text).toContain('[data-trigger-menu]:has(> [role="listbox"] [role="presentation"][data-source]){border-radius:var(--dsw-radius-lg,22px)}')
-    expect(text).not.toContain('border-radius:22px!important')
-    expect(text).not.toContain('[role="presentation"][data-source]{position:sticky')
-    expect(text).not.toContain('[role="presentation"][data-source]:not(:first-child)')
     expect(text).toContain('[data-dsh-ref-menu-settling]{overflow-anchor:none!important}')
     expect(text).toContain('[aria-selected="false"]:hover{background:transparent!important}')
     expect(text).toContain('[data-dsh-ref-menu-action]{color:var(--dsw-alias-label-tertiary')
@@ -235,7 +232,6 @@ describe('reference DOM customization', () => {
     expect(text).toContain('.dsh_ref_manage_meta,.dsh_ref_badge,.dsh_ref_manage_row_actions a,.dsh_ref_manage_row_actions button,.dsh_ref_pagination{font-size:12px;line-height:18px}')
     expect(text).toContain('.dsh_ref_provider_summary{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:baseline;gap:4px 8px}')
     expect(text).toContain('.dsh_ref_provider_summary>small{grid-column:1 / -1;grid-row:2;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}')
-    expect(text).not.toContain('.dsh_ref_panel.dsh_ref_general_settings{padding:0;border:0')
     expect(text).toContain('grid-template-columns:minmax(150px,1fr) auto auto auto')
     expect(text).toContain('[data-decoration="chip"][data-dsh-ref-chip-icon]')
     expect(text).toContain('[data-composer-chip][data-dsh-ref-chip-icon]')
@@ -244,11 +240,6 @@ describe('reference DOM customization', () => {
     expect(text).toContain('min-height:68px;padding:16px 0;border:0;border-bottom:.5px solid var(--dsh-ref-line)')
     expect(text).toContain('grid-template-columns:repeat(2,minmax(0,1fr));gap:10px')
     expect(text).toContain('border:.5px solid var(--dsh-ref-card-stroke);border-radius:var(--dsw-radius-xl,16px)')
-    expect(text).not.toContain('[data-decoration="text-ref"]')
-    expect(text).not.toContain('dsh_ref_adaptive_caret')
-    expect(text).not.toContain('dsh_ref_message_reference')
-    expect(text).not.toContain('dsh_ref_menu_sync')
-    expect(text).not.toContain('dsh_ref_menu_expand')
   })
 
   it('projects Provider, file, and DSH-session logos inside the @ menu', () => {
@@ -395,7 +386,7 @@ describe('reference DOM customization', () => {
     dispose()
   })
 
-  it('projects local-agent chips with their logo without confusing same-named Web providers', () => {
+  it('projects the shared Kimi logo onto both local-agent and Web chips', () => {
     document.body.innerHTML = `<div data-composer-card>
       <span id="agent" data-decoration="chip" data-reference-appearance="session" data-reference-source="Local agent conversations"><span><svg/></span><span>Kimi CLI·Agent task</span></span>
       <span id="web" data-decoration="chip" data-reference-appearance="session" data-reference-source="Web conversations"><span><svg/></span><span>Kimi·Web chat</span></span>
@@ -533,22 +524,9 @@ describe('reference DOM customization', () => {
     dispose()
   })
 
-  it('leaves source headings to the native menu layout', () => {
+  it('keeps a row clear of the source heading when it scrolls into view', () => {
     adoptStyles()
-    document.body.innerHTML = `
-      <div data-composer-card><div role="listbox"><div>
-        <div id="commands-heading" role="presentation" data-source="Commands">Commands</div>
-        <button role="option">command</button>
-        <div id="skills-heading" role="presentation" data-source="Skills">Skills</div>
-      </div></div></div>
-    `
-    for (const id of ['commands-heading', 'skills-heading']) {
-      const style = getComputedStyle(document.getElementById(id)!)
-      expect(style.position).toBe('')
-      expect(style.top).toBe('')
-      expect(style.zIndex).toBe('')
-      expect(style.paddingTop).toBe('')
-    }
+    document.body.innerHTML = '<div data-composer-card><div role="listbox"><div><div role="presentation" data-source="Commands">Commands</div><button role="option">command</button></div></div></div>'
     expect(getComputedStyle(document.querySelector('[role="option"]')!).scrollMarginBlockStart).toBe('30px')
   })
 

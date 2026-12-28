@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, symlink } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -15,6 +15,7 @@ vi.mock('node:child_process', async importOriginal => {
   return { ...original, execFile }
 })
 import { installOpenCli, OpenCliRunner } from '../src/opencli.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 const execPathDescriptor = Object.getOwnPropertyDescriptor(process, 'execPath')!
 const electronDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'electron')
@@ -27,7 +28,7 @@ afterEach(async () => {
   command.mockClear()
   inspectLink.mockReset()
   home.mockReset().mockReturnValue('unused-home')
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
+  await Promise.all(roots.splice(0).map(root => removeTemp(root)))
 })
 
 async function desktop() {

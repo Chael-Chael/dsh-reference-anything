@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { ToolRuntime } from '@deepseek-ai/dsh-tools'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,7 @@ import { createMenuQuery } from '../src/client/menu-query.ts'
 import { ReferenceAnythingRemote } from '../src/host.ts'
 import * as notes from '../examples/reference-source-notes/src/index.ts'
 import { notesGroup } from '../examples/reference-source-notes/src/client.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 let root: string
 beforeEach(async () => {
@@ -22,7 +23,7 @@ beforeEach(async () => {
   await writeFile(join(root, 'plan.md'), 'first block\n\nsecond block')
   await writeFile(join(root, 'ignored.json'), '{}')
 })
-afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+afterEach(async () => { await removeTemp(root) })
 
 async function mount() {
   const ctx = new Context()

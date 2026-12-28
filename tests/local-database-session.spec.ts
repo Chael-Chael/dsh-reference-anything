@@ -1,12 +1,13 @@
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readLocalConversation } from '../src/local-conversation-reader.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 const dirs: string[] = []
-afterEach(async () => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }) })
+afterEach(async () => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) await removeTemp(dir) })
 
 const sessionRow = (sql: string, id: string, parent: string | null = null) => ({ $id: id, ...(sql.includes('$parent') ? { $parent: parent } : {}) })
 const text = (id: number) => JSON.stringify([{ type: 'text', text: `hello-${id}`, data: { text: `hello-${id}` } }])
@@ -45,6 +46,14 @@ const databases: Record<string, { format: string; schema: string; session: strin
     schema: 'CREATE TABLE sessions (id TEXT, parent_session_id TEXT, title TEXT, updated_at INTEGER, created_at INTEGER, summary_message_id TEXT, prompt_tokens INTEGER); CREATE TABLE messages (id TEXT, session_id TEXT, role TEXT, parts TEXT, created_at INTEGER, is_summary_message INTEGER, finished_at INTEGER); CREATE TABLE read_files (path TEXT)',
     session: "INSERT INTO sessions VALUES ($id, NULL, 'Title', 1700000000, 1700000000, NULL, 1)",
     message: ["INSERT INTO messages VALUES ($id, $id, 'user', $data, 1700000000, 0, 1700000000)"], row: text },
+  'opencowork legacy tables': { format: 'opencowork',
+    schema: 'CREATE TABLE sessions (id TEXT, title TEXT, working_folder TEXT, created_at INTEGER, updated_at INTEGER); CREATE TABLE messages (id TEXT, session_id TEXT, role TEXT, content TEXT, sort_order INTEGER, created_at INTEGER)',
+    session: "INSERT INTO sessions VALUES ($id, 'Title', '/work', 1700000000000, 1700000000000)",
+    message: ["INSERT INTO messages VALUES ($id, $id, 'user', $data, 1, 1700000000000)"], row: text },
+  'opencowork next tables': { format: 'opencowork',
+    schema: 'CREATE TABLE sessions (id TEXT, title TEXT, workspace_id TEXT, root_path_at_creation TEXT, created_at INTEGER, updated_at INTEGER); CREATE TABLE messages (id TEXT, session_id TEXT, role TEXT, parts TEXT, ordinal INTEGER, created_at INTEGER)',
+    session: "INSERT INTO sessions VALUES ($id, 'Title', 'w', '/work', 1700000000000, 1700000000000)",
+    message: ["INSERT INTO messages VALUES ($id, $id, 'user', $data, 1, 1700000000000)"], row: text },
   hermes: { format: 'hermes',
     schema: 'CREATE TABLE sessions (id TEXT, title TEXT, parent_session_id TEXT); CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp INTEGER)',
     session: "INSERT INTO sessions VALUES ($id, 'Title', $parent)",

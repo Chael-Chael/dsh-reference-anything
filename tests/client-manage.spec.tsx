@@ -871,6 +871,8 @@ describe('viability recovery actions', () => {
 
     await act(async () => { buttons[0]!.click() })
     expect(called).toEqual(['install'])
+    await act(async () => { buttons[1]!.click() })
+    expect(called).toEqual(['install', 'discover'])
   })
 
   it('lets the user select a connected profile from the failing check row', async () => {
