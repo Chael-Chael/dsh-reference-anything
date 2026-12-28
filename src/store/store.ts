@@ -123,9 +123,9 @@ export class ConversationStore {
 
   /** Remove every persisted transcript while retaining the title directory. */
   async clearMirrorContent(): Promise<void> {
-    for (const [key] of this.attachments.entries()) await retryWindowsReplace(() => this.attachments.delete(key))
-    for (const [key] of this.chunks.entries()) await retryWindowsReplace(() => this.chunks.delete(key))
-    for (const [key] of this.revisions.entries()) await retryWindowsReplace(() => this.revisions.delete(key))
+    await deleteKeys(this.attachments, [...this.attachments.keys()])
+    await deleteKeys(this.chunks, [...this.chunks.keys()])
+    await deleteKeys(this.revisions, [...this.revisions.keys()])
     for (const [key, row] of this.conversations.entries()) {
       if (row.currentRevision === undefined) continue
       const { currentRevision: _revision, ...metadata } = row
@@ -216,20 +216,20 @@ export class ConversationStore {
     const candidates = [...this.conversations.entries()]
       .filter(([, row]) => !row.remoteMissing && (!provider || row.provider === provider)
         && (!activeScopes.has(row.provider) || activeScopes.get(row.provider) === row.accountScope))
+      .map(([key, row]): RankedRow => ({ key, row, at: recency(row) }))
       .sort(compareConversationRows)
     if (needle === '') {
-      return { results: candidates.slice(0, limit).map(([key, row]) => ({ key, row, via: 'recent' as const })) }
+      return { results: candidates.slice(0, limit).map(({ key, row }) => ({ key, row, via: 'recent' as const })) }
     }
 
-    const titled: Array<{ key: string; row: ConversationRecord; match: TitleMatch }> = []
+    const titled: Array<RankedRow & { match: TitleMatch }> = []
     const unmatched: Array<[string, ConversationRecord]> = []
-    for (const [key, row] of candidates) {
-      const match = scoreTitle(row.title, needle)
-      if (match) titled.push({ key, row, match })
-      else unmatched.push([key, row])
+    for (const candidate of candidates) {
+      const match = scoreTitle(candidate.row.title, needle)
+      if (match) titled.push({ ...candidate, match })
+      else unmatched.push([candidate.key, candidate.row])
     }
-    titled.sort((a, b) => compareMatches(a.match, b.match)
-      || compareConversationRows([a.key, a.row], [b.key, b.row]))
+    titled.sort((a, b) => compareMatches(a.match, b.match) || compareConversationRows(a, b))
 
     const results: ConversationMatch[] = titled.slice(0, limit)
       .map(({ key, row }) => ({ key, row, via: 'title' as const }))
@@ -296,8 +296,9 @@ export class ConversationStore {
     const filtered = [...this.conversations.entries()]
       .filter(([, row]) => !provider || row.provider === provider)
       .filter(([, row]) => needle === '' || row.title.toLocaleLowerCase().includes(needle))
-      .sort((a, b) => recency(b[1]) - recency(a[1]))
-    return { items: filtered.slice(offset, offset + limit), total: filtered.length }
+      .map(entry => ({ entry, at: recency(entry[1]) }))
+      .sort((a, b) => b.at - a.at)
+    return { items: filtered.slice(offset, offset + limit).map(({ entry }) => entry), total: filtered.length }
   }
 
   /**
@@ -323,6 +324,26 @@ export class ConversationStore {
     return true
   }
 
+  /**
+   * {@link remove} for many conversations. Every write rewrites the whole domain, so a
+   * host that can delete in batches gets four writes instead of one per record.
+   */
+  private async removeMany(keys: readonly string[]): Promise<number> {
+    if (!canDeleteMany(this.conversations)) {
+      for (const key of keys) await this.remove(key)
+      return keys.length
+    }
+    const doomed = new Set(keys)
+    const revisions = [...this.revisions.entries()].filter(([, row]) => doomed.has(row.conversationKey))
+    const attachments = [...this.attachments.entries()].filter(([, row]) => doomed.has(row.conversationKey)).map(([key]) => key)
+    // Conversations go first: if the rest is interrupted, collectExpired finishes it at the next start.
+    await deleteKeys(this.conversations, keys)
+    await deleteKeys(this.attachments, attachments)
+    await deleteKeys(this.chunks, revisions.flatMap(([, row]) => row.chunkKeys))
+    await deleteKeys(this.revisions, revisions.map(([key]) => key))
+    return keys.length
+  }
+
   /** Approximate payload bytes held by this domain; filesystem overhead is excluded. */
   storageStats(): StorageStats {
     const tables = [this.conversations, this.revisions, this.chunks, this.attachments, this.syncStates]
@@ -338,8 +359,7 @@ export class ConversationStore {
   /** Permanently remove every row a complete remote scan marked as absent. */
   async removeRemoteMissing(): Promise<number> {
     const keys = [...this.conversations.entries()].filter(([, row]) => row.remoteMissing).map(([key]) => key)
-    for (const key of keys) await this.remove(key)
-    return keys.length
+    return this.removeMany(keys)
   }
 
   /** Permanently remove conversations and sync metadata owned by inactive accounts. */
@@ -348,7 +368,7 @@ export class ConversationStore {
     // this map could otherwise make the definition of "old" change mid-pass.
     const activeScopes = this.activeAccountScopes()
     const keys = this.oldAccountConversationKeys(activeScopes)
-    for (const key of keys) await this.remove(key)
+    await this.removeMany(keys)
     for (const [key, row] of this.syncStates.entries()) {
       const activeScope = activeScopes.get(row.provider)
       if (activeScope !== undefined && row.accountScope !== activeScope) await this.syncStates.delete(key)
@@ -358,7 +378,7 @@ export class ConversationStore {
 
   async removeProvider(provider: ChatProvider): Promise<number> {
     const keys = [...this.conversations.entries()].filter(([, row]) => row.provider === provider).map(([key]) => key)
-    for (const key of keys) await this.remove(key)
+    await this.removeMany(keys)
     for (const [key, row] of this.syncStates.entries()) if (row.provider === provider) await this.syncStates.delete(key)
     return keys.length
   }
@@ -366,8 +386,7 @@ export class ConversationStore {
   async removeOlderThan(days: number, now = Date.now()): Promise<number> {
     const cutoff = now - Math.max(1, Math.trunc(days)) * 24 * 60 * 60 * 1000
     const keys = [...this.conversations.entries()].filter(([, row]) => recency(row) < cutoff).map(([key]) => key)
-    for (const key of keys) await this.remove(key)
-    return keys.length
+    return this.removeMany(keys)
   }
 
   /**
@@ -550,10 +569,9 @@ export class ConversationStore {
   private async removeSupersededRevisions(conversationKey: string, keep: string): Promise<void> {
     for (const [key, row] of this.revisions.entries()) {
       if (row.conversationKey !== conversationKey || row.revision === keep) continue
-      for (const chunkKey of row.chunkKeys) await this.chunks.delete(chunkKey)
-      for (const [attachmentKey, attachment] of this.attachments.entries()) {
-        if (attachment.conversationKey === conversationKey && attachment.revision === row.revision) await this.attachments.delete(attachmentKey)
-      }
+      await deleteKeys(this.chunks, row.chunkKeys)
+      await deleteKeys(this.attachments, [...this.attachments.entries()]
+        .filter(([, attachment]) => attachment.conversationKey === conversationKey && attachment.revision === row.revision).map(([attachmentKey]) => attachmentKey))
       await this.revisions.delete(key)
     }
   }
@@ -625,6 +643,13 @@ export class ConversationStore {
       if (bucket) bucket.push(key)
       else byRevision.set(group, [key])
     }
+    if (canDeleteMany(this.revisions)) {
+      // Revisions last: whatever is interrupted still has the row that names its leftovers.
+      await deleteKeys(this.chunks, expired.flatMap(([, revision]) => revision.chunkKeys))
+      await deleteKeys(this.attachments, expired.flatMap(([, revision]) => byRevision.get(`${revision.conversationKey}\u0000${revision.revision}`) ?? []))
+      await deleteKeys(this.revisions, expired.map(([key]) => key))
+      return
+    }
     for (const [key, revision] of expired) {
       for (const chunkKey of revision.chunkKeys) await this.chunks.delete(chunkKey)
       for (const attachmentKey of byRevision.get(`${revision.conversationKey}\u0000${revision.revision}`) ?? []) {
@@ -633,6 +658,18 @@ export class ConversationStore {
       await this.revisions.delete(key)
     }
   }
+}
+
+/** `KvTable.deleteMany` exists from dsh-storage-domain 0.3; older hosts delete one record per write. */
+type BatchTable = { deleteMany(keys: readonly string[]): Promise<number> }
+function canDeleteMany(table: object): table is BatchTable {
+  return typeof (table as Partial<BatchTable>).deleteMany === 'function'
+}
+
+async function deleteKeys<V>(table: KvTable<string, V>, keys: readonly string[]): Promise<void> {
+  if (keys.length === 0) return
+  if (canDeleteMany(table)) { await retryWindowsReplace(() => table.deleteMany(keys)); return }
+  for (const key of keys) await retryWindowsReplace(() => table.delete(key))
 }
 
 /** Antivirus/indexers may briefly hold the JSON target across its atomic rename on Windows. */
@@ -659,13 +696,14 @@ function recency(row: ConversationRecord): number {
   return parseTimestamp(row.updatedAt) ?? parseTimestamp(row.syncedAt) ?? 0
 }
 
+/** A row with its {@link recency}, parsed once instead of on every comparison. */
+interface RankedRow { readonly key: string; readonly row: ConversationRecord; readonly at: number }
+
 /** Recency first, then the canonical provider order, then identity for determinism. */
-function compareConversationRows(
-  a: [string, ConversationRecord], b: [string, ConversationRecord],
-): number {
-  return recency(b[1]) - recency(a[1])
-    || PROVIDER_ORDER[a[1].provider] - PROVIDER_ORDER[b[1].provider]
-    || a[0].localeCompare(b[0])
+function compareConversationRows(a: RankedRow, b: RankedRow): number {
+  return b.at - a.at
+    || PROVIDER_ORDER[a.row.provider] - PROVIDER_ORDER[b.row.provider]
+    || a.key.localeCompare(b.key)
 }
 
 function parseAttachments(raw: string): StoredAttachment[] {
