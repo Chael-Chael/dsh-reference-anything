@@ -8,7 +8,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { createElement, useSyncExternalStore } from 'react'
+import { createElement, useSyncExternalStore, type ReactNode } from 'react'
 import type { InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { ALL_LOCAL_AGENTS, ALL_PROVIDERS, defaultGroupSettings, defaultPickerSettings, defaultSettingsRecord, samePickerSettings, pickerSourceSchema, type ChatProvider, type LocalAgent, type PickerSettings, type PickerSource, type SettingsRecord } from '../wire.ts'
 import { REFERENCE_ANYTHING_REMOTES, composeRemoteFace, type AgentCandidate, type DriveCandidate, type ReferenceAnythingRemoteFace, type SearchResult, type SyncStatus } from './remote.ts'
@@ -103,6 +103,12 @@ export function apply(ctx: ClientContext): void {
     if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
     return result.value
   }
+  /** Drive failures stay on the drive row. One left by an action outlives the refresh that follows it. */
+  let openListActionFailed = false
+  const openListFailure = (error?: unknown): void => {
+    openListActionFailed = error !== undefined
+    scope.set({ ...scope.getSnapshot(), openListError: error === undefined ? undefined : message(error) })
+  }
   /** `polling` follows index progress: the driver catalogue on screen cannot change meanwhile, so it is not read again. */
   const refreshOpenList = async (polling = false): Promise<void> => {
     if (!remote || !hostSourceLoaded(HOST_GROUPS.drives!.source, scope.getSnapshot().loadedSources)) return
@@ -116,12 +122,12 @@ export function apply(ctx: ClientContext): void {
       ])
       const finalStatus = status.mode === undefined ? status : unwrap(await remote.openListStatus())
       const previousMounts = scope.getSnapshot().openListMounts
-      scope.set({ ...scope.getSnapshot(), openList: finalStatus, openListDrivers: drivers, openListMounts: mounts })
+      scope.set({ ...scope.getSnapshot(), openList: finalStatus, openListDrivers: drivers, openListMounts: mounts, ...(openListActionFailed ? {} : { openListError: undefined }) })
       const before = previousMounts?.map(mount => `${mount.id}:${mount.name}:${mount.enabled}:${mount.status}`).join('|') ?? ''
       const after = mounts?.map(mount => `${mount.id}:${mount.name}:${mount.enabled}:${mount.status}`).join('|') ?? ''
       if (before !== after) void activeDriveSource?.refreshCachedMenu({ refetch: true })
     } catch (error) {
-      scope.set({ ...scope.getSnapshot(), error: message(error), notice: undefined })
+      if (!openListActionFailed) scope.set({ ...scope.getSnapshot(), openListError: message(error) })
     }
   }
   // The @ agent group asks on every keystroke; the answer only changes on install/upgrade.
@@ -540,6 +546,7 @@ export function apply(ctx: ClientContext): void {
       shortcuts,
       ...(key === 'agents' || key === 'conversations' ? { sourceAliasTargets: sourceAliasTargets[key] } : {}),
       displayMode: picker.displayMode,
+      exactRows: picker.exactRows,
       updateMenu,
       guardMenuActions,
       fileBrowsing: (sessionId: SessionId) => {
@@ -689,7 +696,7 @@ export function apply(ctx: ClientContext): void {
         const normalized = alias.trim().toLocaleLowerCase()
         if (normalized && !shortcuts[normalized]) shortcuts[normalized] = [group.id as PickerSource]
       }
-      const options = { order: settings.order, limit: settings.limit, maxCandidates: settings.maxCandidates, shortcuts, displayMode: picker.displayMode, updateMenu, guardMenuActions, references: menuQuery }
+      const options = { order: settings.order, limit: settings.limit, maxCandidates: settings.maxCandidates, shortcuts, displayMode: picker.displayMode, exactRows: picker.exactRows, updateMenu, guardMenuActions, references: menuQuery }
       try { disposers.push(inputTriggers.registerSource(withDisplayPolicy(group.create(options), options, t))) }
       catch (error) { ctx.logger?.warn?.(`reference group ${group.id} failed to register: ${message(error)}`) }
     })
@@ -925,17 +932,21 @@ export function apply(ctx: ClientContext): void {
   }, 'reference-anything.client.onboarding')
   const runOpenListOperation = async (state: 'downloading' | 'upgrade', call: () => ReturnType<ReferenceAnythingRemoteFace['openListInstall']>): Promise<void> => {
     const previous = scope.getSnapshot().openList
+    openListFailure()
     scope.set({ ...scope.getSnapshot(), openList: { state, installed: previous?.installed ?? false, supportsRollback: previous?.supportsRollback ?? false, upgradeAvailable: previous?.upgradeAvailable ?? false, ...(previous?.newerVersion === undefined ? {} : { newerVersion: previous.newerVersion }), ...(previous?.mode === undefined ? {} : { mode: previous.mode }), ...(previous?.version === undefined ? {} : { version: previous.version }) } })
     const pollStatus = setInterval(() => { void refreshOpenList() }, 2_000)
-    try { unwrap(await call()) } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }) } finally { clearInterval(pollStatus); await refreshOpenList() }
+    try { unwrap(await call()) } catch (error) { openListFailure(error) } finally { clearInterval(pollStatus); await refreshOpenList() }
   }
   const shownReleases = new Set<string>()
-  const ReferenceSettings = (props: Parameters<typeof ConversationSettings>[0]) => createElement(ConversationSettings, {
-    ...props,
-    // The settings panel is a dialog itself: close it first, so the guide is not opened underneath.
-    ...({ openGuide: () => { props.close(); firstRun?.open() } } as object),
-    releaseIntro: createElement(SettingsReleaseIntro, { useScope: props.useScope, shown: shownReleases, newInstallation: newInstallation(useSyncExternalStore(guide.subscribe, guide.getSnapshot)), install: installPackageUpdate, t: props.t, locale: ctx.locale }),
-  })
+  const ReferenceSettings = (props: Parameters<typeof ConversationSettings>[0]) => {
+    const installation = newInstallation(useSyncExternalStore(guide.subscribe, guide.getSnapshot))
+    return createElement(ConversationSettings, {
+      ...props,
+      // The settings panel is a dialog itself: close it first, so the guide is not opened underneath.
+      ...({ openGuide: () => { props.close(); firstRun?.open() } } as object),
+      releaseIntro: (trigger: (open: (() => void) | undefined) => ReactNode) => createElement(SettingsReleaseIntro, { trigger, useScope: props.useScope, shown: shownReleases, newInstallation: installation, install: installPackageUpdate, t: props.t, locale: ctx.locale }),
+    })
+  }
   // Recommendation pills above the composer: recent outside conversations
   // whose titles match the draft. Sources follow their sub-plugins exactly as
   // the @ groups do; only list metadata is fetched, never a body.
@@ -1015,7 +1026,7 @@ export function apply(ctx: ClientContext): void {
         } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }) }
       },
       browse, deleteConversation, clearProvider, clearRemoteMissing, clearOldAccounts, refreshStats,
-      refreshOpenList, refreshChatImport,
+      refreshOpenList, retryOpenList: async () => { openListFailure(); await refreshOpenList() }, refreshChatImport,
       upgradeChatImport: async () => {
         try {
           if (!remote) throw new Error(t('menu.updateDisconnected'))
@@ -1047,12 +1058,12 @@ export function apply(ctx: ClientContext): void {
       },
       openListInstall: async () => { if (!remote) return; await runOpenListOperation('downloading', () => remote!.openListInstall()) },
       openListUpgrade: async (rollback = false) => { if (!remote) return; await runOpenListOperation(!rollback && scope.getSnapshot().openList?.upgradeAvailable ? 'upgrade' : 'downloading', () => remote!.openListUpgrade({ rollback })) },
-      openListConnectExternal: async (input: { endpoint: string; username?: string; password?: string; token?: string }) => { if (!remote) return; try { unwrap(await remote.openListConnectExternal(input)); await refreshOpenList() } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }); throw error } },
-      openListDisconnect: async () => { if (!remote) return; try { unwrap(await remote.openListDisconnect()); await refreshOpenList() } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }); throw error } },
-      openListCreateMount: async (input: { id?: string; mountPath: string; driver: string; addition: Record<string, unknown> }) => { if (!remote) return; try { unwrap(await remote.openListCreateMount(input)) } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }); throw error } finally { await refreshOpenList() } },
-      openListDisableMount: async (id: string, disabled = true) => { if (!remote) return; try { unwrap(await remote.openListDisableMount({ id, disabled })) } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }); throw error } finally { await refreshOpenList() } },
-      openListRemoveMount: async (id: string) => { if (!remote) return; try { unwrap(await remote.openListRemoveMount({ id })) } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }); throw error } finally { await refreshOpenList() } },
-      openListReindex: async (id: string) => { if (!remote) return { supported: false }; try { const result = unwrap(await remote.openListReindex({ id })); await refreshOpenList(); return result } catch (error) { scope.set({ ...scope.getSnapshot(), error: message(error) }); return { supported: false } } },
+      openListConnectExternal: async (input: { endpoint: string; username?: string; password?: string; token?: string }) => { if (!remote) return; openListFailure(); try { unwrap(await remote.openListConnectExternal(input)); await refreshOpenList() } catch (error) { openListFailure(error); throw error } },
+      openListDisconnect: async () => { if (!remote) return; openListFailure(); try { unwrap(await remote.openListDisconnect()); await refreshOpenList() } catch (error) { openListFailure(error); throw error } },
+      openListCreateMount: async (input: { id?: string; mountPath: string; driver: string; addition: Record<string, unknown> }) => { if (!remote) return; openListFailure(); try { unwrap(await remote.openListCreateMount(input)) } catch (error) { openListFailure(error); throw error } finally { await refreshOpenList() } },
+      openListDisableMount: async (id: string, disabled = true) => { if (!remote) return; openListFailure(); try { unwrap(await remote.openListDisableMount({ id, disabled })) } catch (error) { openListFailure(error); throw error } finally { await refreshOpenList() } },
+      openListRemoveMount: async (id: string) => { if (!remote) return; openListFailure(); try { unwrap(await remote.openListRemoveMount({ id })) } catch (error) { openListFailure(error); throw error } finally { await refreshOpenList() } },
+      openListReindex: async (id: string) => { if (!remote) return { supported: false }; openListFailure(); try { const result = unwrap(await remote.openListReindex({ id })); await refreshOpenList(); return result } catch (error) { openListFailure(error); return { supported: false } } },
       checkUpdate: async () => {
         try {
           if (!remote) return

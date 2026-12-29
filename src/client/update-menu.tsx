@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
 import type { SettingsSnapshot } from './components.tsx'
 import { createRoot, type Root } from 'react-dom/client'
@@ -19,9 +19,11 @@ const DISMISSED_VERSION = 'dsh-reference-anything.dismissed-update'
 const DISMISSED_RELEASE = 'dsh-reference-anything.dismissed-release'
 const AUTO_SHOWN_RELEASE = 'dsh-reference-anything.auto-shown-release'
 
-export function SettingsReleaseIntro({ useScope, shown, newInstallation = false, install, t, locale }: {
+export function SettingsReleaseIntro({ useScope, shown, newInstallation = false, install, t, locale, trigger }: {
   useScope: SnapshotSelectorHook<SettingsSnapshot>; shown: Set<string>; newInstallation?: NewInstallation
   install(): Promise<PackageUpdateResult>; t: T; locale?: ReleaseLocale
+  /** Draws what opens the introduction; its argument is absent while there is none. */
+  trigger?(open: (() => void) | undefined): ReactNode
 }) {
   const update = useScope(state => state.update)
   const [intro, setIntro] = useState<PackageUpdateStatus>()
@@ -45,8 +47,9 @@ export function SettingsReleaseIntro({ useScope, shown, newInstallation = false,
     if (!first) openIntro()
     try { window.localStorage.setItem(AUTO_SHOWN_RELEASE, version) } catch { /* Already remembered for this session. */ }
   }, [update, shown, openIntro, newInstallation])
+  const available = Boolean(update?.currentVersion) && update?.currentVersion !== '0.0.0'
   return <>
-    {update?.currentVersion && update.currentVersion !== '0.0.0' && <Button type="button" aria-haspopup="dialog" onClick={openIntro}>{t('settings.showReleaseIntro')}</Button>}
+    {trigger ? trigger(available ? openIntro : undefined) : available && <Button type="button" aria-haspopup="dialog" onClick={openIntro}>{t('settings.showReleaseIntro')}</Button>}
     {intro && <UpdateDialog key={intro.currentVersion} update={intro} install={install} t={t} locale={locale} close={() => setIntro(undefined)} />}
   </>
 

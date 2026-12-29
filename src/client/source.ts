@@ -111,6 +111,8 @@ export interface PickerSourceOptions {
   /** Source-specific aliases mapped back to the concrete provider/kind. */
   sourceAliasTargets?: Readonly<Record<string, string>>
   displayMode: PickerDisplayMode
+  /** `limit` is literal even when it equals the stored default. */
+  exactRows?: boolean
   /** Replaces one cached source group without re-tracking the Composer input. */
   updateMenu?: PickerMenuUpdater
   /** Prevents native handled picks for this source from unmounting the menu. */
@@ -501,7 +503,7 @@ export function createSessionSource(
       // Reuse its connection-scoped read cache; never activate an Agent to inspect it.
       // Wait only for the rows on screen plus one "show more" step; the rest follow behind the menu.
       if (sessions?.refreshProjections) {
-        const needed = options.displayMode === 'native-scroll' ? Infinity : pickerRows(options.limit, query.trim() !== '') + DISPLAY_EXPANSION_STEP
+        const needed = options.displayMode === 'native-scroll' ? Infinity : pickerRows(options.limit, query.trim() !== '', options.exactRows) + DISPLAY_EXPANSION_STEP
         const cold = rows.filter(row => isCold(row.sessionId))
         while (cold.length > 0) {
           signal.throwIfAborted()
@@ -1029,7 +1031,7 @@ export function withDisplayPolicy(
   const expandedStates = new Map<SessionId, { query: string; visibleCount: number }>()
   const caches = new Map<SessionId, CachedSourceCandidates>()
   const refreshing = new Set<SessionId>()
-  const rowLimit = (query: string): number => pickerRows(options.limit, query.trim() !== '')
+  const rowLimit = (query: string): number => pickerRows(options.limit, query.trim() !== '', options.exactRows)
   const present = (cache: CachedSourceCandidates): InputTriggerCandidate[] => {
     const { normal, pinned } = cache
     const limit = rowLimit(cache.request.query)

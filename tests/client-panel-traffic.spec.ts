@@ -21,6 +21,7 @@ interface Panel {
   refresh(): Promise<void>
   refreshStats(): Promise<void>
   refreshOpenList(polling?: boolean): Promise<void>
+  openListDisconnect(): Promise<void>
   clearProvider(provider: string): Promise<void>
   tokenConnect(provider: string, disconnect: boolean): Promise<void>
   save(value: unknown): Promise<boolean>
@@ -202,6 +203,24 @@ it('polls an indexing drive with mounts and status only', async () => {
   host.calls.length = 0
   await host.panel.refreshOpenList()
   expect(host.calls).toContain('openListDrivers')
+})
+
+it('keeps drive failures off the page error and an action failure past the next refresh', async () => {
+  const failed = (message: string) => ({ ok: false, error: { code: 'x', message } })
+  let status: () => unknown = () => failed('folder locked')
+  let disconnect: () => unknown = () => failed('disconnect refused')
+  const host = await mount({ openListStatus: () => status(), openListDisconnect: () => disconnect() })
+  await vi.waitFor(() => expect(host.state().openListError).toContain('folder locked'))
+  expect(host.state().error).toBeUndefined()
+  status = () => ok({ state: 'install', installed: false })
+  await host.panel.refreshOpenList()
+  expect(host.state().openListError).toBeUndefined()
+  await expect(host.panel.openListDisconnect()).rejects.toThrow('disconnect refused')
+  await host.panel.refreshOpenList()
+  expect(host.state().openListError).toContain('disconnect refused')
+  disconnect = () => ok(undefined)
+  await host.panel.openListDisconnect()
+  expect(host.state().openListError).toBeUndefined()
 })
 
 it('shares recommendation candidates between sessions of one workspace', async () => {

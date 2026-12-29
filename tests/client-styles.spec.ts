@@ -109,6 +109,16 @@ describe('reference DOM customization', () => {
     } finally { dispose() }
   })
 
+  it('replaces the rules a previous version left in the page', () => {
+    adoptStyles()
+    const style = document.getElementById('dsh-reference-anything-style')!
+    const current = style.textContent
+    style.textContent = '.old{}'
+    adoptStyles()
+    expect(style.textContent).toBe(current)
+    expect(document.querySelectorAll('#dsh-reference-anything-style')).toHaveLength(1)
+  })
+
   it('spins a ring inside a pending switch thumb without rotating the thumb off its track', () => {
     adoptStyles()
     const css = document.getElementById('dsh-reference-anything-style')!.textContent!
@@ -218,18 +228,14 @@ describe('reference DOM customization', () => {
     expect(text).toContain('image-rendering:auto')
     expect(text).toContain('body[data-ds-dark-theme] [data-shortcut-modal="settings"] nav button[data-dsh-ref-settings-icon]::before{filter:invert(1)}')
     expect(text).toContain('--dsh-ref-card-surface:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1));--dsh-ref-control-surface:var(--dsw-alias-bg-layer-2,#363640)')
-    expect(text).toContain('body[data-ds-dark-theme] .dsh_ref_picker_list{background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l2)}')
     expect(text).toContain('.dsh_ref_header h2{font-size:20px;line-height:28px;font-weight:500}')
     expect(text).toContain('.dsh_ref_settings button,.dsh_ref_settings input,.dsh_ref_settings select,.dsh_ref_settings textarea{font-family:inherit}')
-    expect(text).toContain('.dsh_ref_preview_caption{padding-inline:4px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}')
     expect(text).toContain('.dsh_ref_settings .dsh_ref_line_text{display:grid;flex:1 1 0;min-width:0;font-size:14px;line-height:22px;overflow-wrap:anywhere}')
     expect(text).toContain('.dsh_ref_manage_meta,.dsh_ref_badge,.dsh_ref_manage_row_actions a,.dsh_ref_manage_row_actions button,.dsh_ref_pagination{font-size:12px;line-height:18px}')
-    expect(text).toContain('.dsh_ref_preview_item[data-preview-selected]{background:var(--dsw-alias-interactive-bg-hover')
     expect(text).toContain('[data-decoration="chip"][data-dsh-ref-chip-icon]')
     expect(text).toContain('[data-composer-chip][data-dsh-ref-chip-icon]')
     expect(text).toContain('--dsh-ref-chip-icon-mask')
     expect(text).toContain('width:min(100%,760px)')
-    expect(text).toContain('.dsh_ref_settings .dsh_ref_picker_row{min-height:52px;padding:8px 10px}')
     expect(text).toContain('grid-template-columns:repeat(2,minmax(0,1fr));gap:10px')
     expect(text).toContain('border:.5px solid var(--dsh-ref-card-stroke);border-radius:var(--dsw-radius-xl,16px)')
   })

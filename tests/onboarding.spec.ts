@@ -30,6 +30,7 @@ describe('defaults of a new installation', () => {
     const { limit } = defaultPickerSettings().files
     expect([pickerRows(limit, false), pickerRows(limit, true)]).toEqual([3, 6])
     expect([pickerRows(9, false), pickerRows(9, true)]).toEqual([9, 9])
+    expect(pickerRows(limit, false, true)).toBe(6)
   })
 
   it('starts with every web platform off', () => {

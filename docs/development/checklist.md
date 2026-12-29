@@ -139,3 +139,14 @@
 - [~] 3081 实测首屏 Agent 统计等待超过 40 秒，待排查。
 
 - [x] 2026-12-29 设置页布局与 Kubai Icons 独立开关，见 tests/client-manage.spec.tsx 与 .codex-tmp/ui-focused.log；3081 实测 320–960px。
+- [x] 2026-12-29 设置页统一列对齐：展开内容占满卡片、开关同一右边线、窄屏输入框撑满；3080 实测 320–960px 与深浅主题，见 tests/client-styles.spec.ts 与 .codex-tmp/shard1.log。
+- [x] 2026-12-29 设置选项图示：图标风格、菜单折叠、网页对话保存、引用思考改为图示二选一，前两项移到预览旁；3080 实测 320–960px，见 tests/client-manage.spec.tsx 与 .codex-tmp/shard1.log。
+- [x] 2026-12-29 网页对话设置归到同一来源、保留时长改为下拉、OpenCLI 路径按需显示、网盘报错只在网盘行显示，见 tests/client-manage.spec.tsx、tests/client-panel-traffic.spec.ts。
+- [x] 2026-12-29 OpenList 目录在 Windows 上权限变空：改为一条命令去继承并授权，启动时自动修复，修不了时说明做法并可重试；本机目录已恢复，3080 实测可读，见 tests/openlist-remote-ui.spec.ts。
+- [ ] `~/.dsh/reference-anything/openlist` 里中断留下的 `.credentials-*.tmp`、`managed/.config-*.tmp` 含凭据，待用户确认后清理。
+- [x] 2026-12-29 @ 菜单预览放进模拟窗口（标题栏、菜单、输入框），色板随图标风格排在选项下；3080 实测窗口 350–1280px 与深浅主题，见 tests/client-manage.spec.tsx。
+- [x] 2026-12-29 本地 Agent 列表：宽度够时两列，没有对话的收成一个按钮，见 tests/client-manage.spec.tsx；3080 实测。
+- [x] 2026-12-29 设置页分成来源、外观、高级三页；图示卡片改用真实示例，保留时长平铺，来源下级设置加竖线（参考 dsh-claude-style 的设置页，未复制代码）。3080 实测弹窗、窄屏与深浅主题，见 tests/client-manage.spec.tsx。
+- [x] 2026-12-29 设置页改为“菜单就是设置”，取代三个分页：拖动排序、× 移除、标签加回、图标颜色和每组条数在菜单底栏，高级在下方展开。3080 实测拖动、移除、加回、详情页、窄屏与深浅主题，见 tests/client-manage.spec.tsx 与 .codex-tmp/shard1-3.log。
+- [x] 2026-12-29 每组条数可直接输入（1–50，留空为全部，`exactRows` 区分“输入 6”和“没改过”）；页脚收成一行，更新日志、教程、引导进「帮助」菜单。3080 实测输入 6、留空、改回 2 和帮助菜单；测试见 `tests/client-manage.spec.tsx`、`tests/onboarding.spec.ts`、`tests/client-source.spec.ts`。
+- [ ] 演示脚本 `scripts/feature-demos/`、`scripts/web-demos/record.mjs` 仍按旧设置页找 `.dsh_ref_picker_fields`、`.dsh_ref_picker_expand`，下次录制前要改。

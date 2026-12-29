@@ -51,13 +51,16 @@ export { pickerSourceSettingsSchema }
 
 /** The stored row count that means "not chosen by the user". */
 export const DEFAULT_PICKER_LIMIT = 6
+/** The one drive failure the user can fix in Windows; the settings page explains it instead of showing this text. */
+export const DRIVE_STORE_UNREADABLE = 'The cloud-drive folder cannot be read'
 /**
  * Rows one `@` menu group shows before it is expanded.
  * @param limit - the group's stored row count; any other number than the default is the user's own and always applies.
  * @param searching - whether the user typed a search.
+ * @param exact - `picker.exactRows`: the user asked for the default number itself.
  */
-export function pickerRows(limit: number, searching: boolean): number {
-  return limit === DEFAULT_PICKER_LIMIT && !searching ? 3 : limit
+export function pickerRows(limit: number, searching: boolean, exact = false): number {
+  return limit === DEFAULT_PICKER_LIMIT && !searching && !exact ? 3 : limit
 }
 
 /** Settings a registered group starts with until the user changes them. */
@@ -74,6 +77,8 @@ export type AgentActionsSettings = z.infer<typeof agentActionsSchema>
 
 export const pickerSettingsSchema = z.object({
   displayMode: z.enum(['collapse', 'native-scroll']).default('collapse'),
+  /** The user typed the number that otherwise means "not chosen", so it applies literally. */
+  exactRows: z.boolean().optional(),
   /** minimal: Lucide line icons; vivid: animated Kubai icons. Visual only, so not part of samePickerSettings. */
   iconStyle: z.enum(['minimal', 'vivid']).default('minimal'),
   iconColor: z.string().regex(/^(#[0-9a-fA-F]{6}|multi)$/).default('#4176e6'),
@@ -124,7 +129,7 @@ export function defaultPickerSettings(): PickerSettings {
 /** Picker settings have a fixed schema, so explicit comparison is cheap and stable. */
 export function samePickerSettings(left: PickerSettings, right: PickerSettings): boolean {
   if (JSON.stringify(left.groups ?? {}) !== JSON.stringify(right.groups ?? {})) return false
-  if (left.displayMode !== right.displayMode || left.agents.showImport !== right.agents.showImport || left.agents.showSummary !== right.agents.showSummary || left.agents.skipConfirmation !== right.agents.skipConfirmation) return false
+  if (left.displayMode !== right.displayMode || Boolean(left.exactRows) !== Boolean(right.exactRows) || left.agents.showImport !== right.agents.showImport || left.agents.showSummary !== right.agents.showSummary || left.agents.skipConfirmation !== right.agents.skipConfirmation) return false
   return pickerSourceSchema.options.every(key =>
     left[key].enabled === right[key].enabled &&
     left[key].order === right[key].order &&

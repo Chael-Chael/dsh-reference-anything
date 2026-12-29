@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { REFERENCE_ANYTHING_INVOCATIONS, driveCandidateSchema, openListDisableMountSchema, openListExternalConnectSchema, openListStatusSchema } from '../src/contract.ts'
 import { defaultOpenListMountPath, parseQuickProviderAddition } from '../src/client/components.tsx'
-import { productionOpenListSeams, secureOpenListPermissions } from '../src/openlist/index.ts'
+import { productionOpenListSeams, readStoreDirectory, secureOpenListPermissions } from '../src/openlist/index.ts'
 
 describe('OpenList Remote boundary', () => {
   it('declares every administration method and accepts credentials only as request input', () => {
@@ -42,16 +42,29 @@ describe('OpenList production persistence wiring', () => {
   it('always supplies the ACL seam used by credential and managed-config persistence', () => {
     expect(productionOpenListSeams().securePermissions).toBeTypeOf('function')
   })
-  it('uses checked non-shell icacls reset, inheritance removal, and a single-user grant', async () => {
+  it('never drops the inherited access without granting the owner access in the same command', async () => {
     const calls: unknown[][] = []
     await secureOpenListPermissions('C:\\safe path\\credentials.json', false, async (...args) => { calls.push(args); return undefined }, true, 'DOMAIN\\person')
     expect(calls).toEqual([
       ['icacls', ['C:\\safe path\\credentials.json', '/reset'], { windowsHide: true }],
-      ['icacls', ['C:\\safe path\\credentials.json', '/inheritance:r'], { windowsHide: true }],
-      ['icacls', ['C:\\safe path\\credentials.json', '/grant:r', 'DOMAIN\\person:F'], { windowsHide: true }],
+      ['icacls', ['C:\\safe path\\credentials.json', '/inheritance:r', '/grant:r', 'DOMAIN\\person:F'], { windowsHide: true }],
     ])
     const failed: string[] = []
     await expect(secureOpenListPermissions('C:\\safe', true, async (_file, args) => { failed.push(args[1] ?? ''); if (args[1] === '/inheritance:r') throw new Error('denied') }, true, 'person')).rejects.toThrow('denied')
     expect(failed).toEqual(['/reset', '/inheritance:r'])
+  })
+  it('gives back a store folder nobody can read, once, and only for a permission failure', async () => {
+    const denied = Object.assign(new Error('denied'), { code: 'EPERM' })
+    const secured: unknown[][] = []
+    const seams = { securePermissions: async (...args: [string, boolean]) => { secured.push(args) } }
+    const list = vi.fn(async () => { if (secured.length === 0) throw denied; return [] })
+    await expect(readStoreDirectory('/store/bin', seams, '/store', true, list)).resolves.toEqual([])
+    expect(secured).toEqual([['/store', true]])
+    await expect(readStoreDirectory('/store/bin', seams, '/store', true, async () => { throw denied })).rejects.toBe(denied)
+    expect(secured).toHaveLength(2)
+    const missing = Object.assign(new Error('missing'), { code: 'ENOENT' })
+    await expect(readStoreDirectory('/store/bin', seams, '/store', true, async () => { throw missing })).rejects.toBe(missing)
+    await expect(readStoreDirectory('/store/bin', seams, '/store', false, async () => { throw denied })).rejects.toBe(denied)
+    expect(secured).toHaveLength(2)
   })
 })

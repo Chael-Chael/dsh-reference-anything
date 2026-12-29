@@ -6,12 +6,14 @@
  * for the local cloud-drive transport only and is never registered remotely.
  */
 import { access, readdir, unlink } from 'node:fs/promises'
+import type { Dirent } from 'node:fs'
 import { join } from 'node:path'
 import { userInfo } from 'node:os'
 import { execFile as execFileCallback } from 'node:child_process'
 import { promisify } from 'node:util'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { ReferenceAnythingError } from '../errors.ts'
+import { DRIVE_STORE_UNREADABLE } from '../wire.ts'
 import {
   authenticateOpenList, installOpenList, ManagedOpenListRuntime, OpenListHostClient,
   OPENLIST_CREDENTIAL_DIRECTORY, OPENLIST_FIXED_VERSION, OPENLIST_RELEASE,
@@ -48,8 +50,21 @@ export async function secureOpenListPermissions(path: string, directory: boolean
   // Each invocation is execFile, so `path` stays a literal argument rather
   // than a shell fragment. Reset removes any pre-existing explicit grants.
   await run('icacls', [path, '/reset'], { windowsHide: true })
-  await run('icacls', [path, '/inheritance:r'], { windowsHide: true })
-  await run('icacls', [path, '/grant:r', `${account}:${rights}`], { windowsHide: true })
+  // One command: a process stopped between dropping the inherited access and
+  // granting the user's own left the folder unreadable for everyone.
+  await run('icacls', [path, '/inheritance:r', '/grant:r', `${account}:${rights}`], { windowsHide: true })
+}
+
+/**
+ * Lists a directory of the drive store, first giving the user back a store folder an older version left without any access.
+ * @throws when it stays unreadable; a missing directory rejects with ENOENT.
+ */
+export async function readStoreDirectory(path: string, seams: Pick<OpenListSeams, 'securePermissions'>, root = OPENLIST_CREDENTIAL_DIRECTORY, windows = process.platform === 'win32', list: (path: string) => Promise<Dirent[]> = async target => await readdir(target, { withFileTypes: true })): Promise<Dirent[]> {
+  try { return await list(path) } catch (cause) {
+    if (!windows || seams.securePermissions === undefined || !['EPERM', 'EACCES'].includes(String((cause as { code?: unknown }).code))) throw cause
+    await seams.securePermissions(root, true)
+    return await list(path)
+  }
 }
 
 export function productionOpenListSeams(): OpenListSeams { return { securePermissions: secureOpenListPermissions } }
@@ -74,6 +89,8 @@ export class OpenListService extends Service {
   constructor(ctx: Context, seams: OpenListSeams = productionOpenListSeams()) { super(ctx, 'openListManager'); this.seams = seams; this.runtime = new ManagedOpenListRuntime(seams) }
 
   protected async [Service.init](): Promise<void> {
+    // Repairs the folder before the saved connection is read; `status` reports it when that failed.
+    await readStoreDirectory(OPENLIST_CREDENTIAL_DIRECTORY, this.seams).catch(() => undefined)
     this.credentialsValue = await readOpenListCredentials(undefined, this.seams)
     // A managed instance is a local convenience, not a process ownership
     // claim over an arbitrary externally started server.  Only this runtime's
@@ -304,10 +321,10 @@ export class OpenListService extends Service {
   private async installedVersions(): Promise<string[]> {
     let entries
     try {
-      entries = await readdir(join(OPENLIST_CREDENTIAL_DIRECTORY, 'bin'), { withFileTypes: true })
+      entries = await readStoreDirectory(join(OPENLIST_CREDENTIAL_DIRECTORY, 'bin'), this.seams)
     } catch (cause) {
       if (typeof cause === 'object' && cause !== null && (cause as { code?: unknown }).code === 'ENOENT') return []
-      throw new ReferenceAnythingError('Could not inspect installed OpenList versions', 'REFERENCE_READ_FAILED')
+      throw new ReferenceAnythingError(DRIVE_STORE_UNREADABLE, 'REFERENCE_READ_FAILED')
     }
     const versions = entries.filter(entry => entry.isDirectory() && /^v\d+\.\d+\.\d+$/.test(entry.name)).map(entry => entry.name)
     return (await Promise.all(versions.map(async version => await this.binaryExists(version) ? version : undefined))).filter((version): version is string => version !== undefined)

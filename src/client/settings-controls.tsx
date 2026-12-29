@@ -1,7 +1,7 @@
 /** Controls every part of the settings page shares. */
 import { Button, Input, Menu, Switch, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
-import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { ALL_PROVIDERS, type ChatProvider } from '../wire.ts'
 import { type REFERENCE_ANYTHING_NS } from './locale.ts'
 
@@ -9,16 +9,6 @@ export type T = TranslateNS<typeof REFERENCE_ANYTHING_NS>
 export const PROVIDERS = ALL_PROVIDERS
 export const PROVIDER_LABEL: Record<ChatProvider, string> = {
   chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', deepseek: 'DeepSeek', grok: 'Grok', kimi: 'Kimi', qwen: 'Qwen', qianwen: '千问', doubao: '豆包',
-}
-
-export function SettingsDisclosure({ title, description, open, onToggle, children, className = '' }: { title: ReactNode; description?: ReactNode; open: boolean; onToggle: () => void; children: ReactNode; className?: string }) {
-  const detailsId = useId()
-  return <section className={`setCard dsh_ref_collapsible ${open ? 'setCardOpen' : ''} ${className}`} data-open={open ? 'true' : undefined}>
-    <Button className="setHeader dsh_ref_collapsible_head" type="button" aria-expanded={open} aria-controls={detailsId} onClick={onToggle}>
-      <span className="setHeadText dsh_ref_collapsible_text"><span className="setName dsh_ref_collapsible_title">{title}</span>{description && <span className="setDesc dsh_ref_collapsible_description">{description}</span>}</span><span className="setChevron dsh_ref_collapsible_chevron" aria-hidden="true"/>
-    </Button>
-    <div className="setBody dsh_ref_collapsible_body" id={detailsId} hidden={!open}>{children}</div>
-  </section>
 }
 
 export function DshSwitch({ checked, onChange, label, disabled = false, className = '' }: { checked: boolean; onChange(next: boolean): void; label: string; disabled?: boolean; className?: string }) {

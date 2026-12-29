@@ -7,7 +7,7 @@ import type { Health, ManagedConversation } from '../src/client/remote.ts'
 import type { ChatImportCompatibility } from '../src/chat-import-compatibility.ts'
 import { en } from '../src/client/locale.ts'
 import { pickDirectoryWithError } from '../src/client/directory-picker.ts'
-import { ALL_LOCAL_AGENTS, defaultPickerSettings, type ChatProvider, type LocalAgent, type SettingsRecord } from '../src/wire.ts'
+import { ALL_LOCAL_AGENTS, DRIVE_STORE_UNREADABLE, defaultPickerSettings, type ChatProvider, type LocalAgent, type SettingsRecord } from '../src/wire.ts'
 
 // React only flushes effects synchronously inside act() when it is told it is
 // in a test environment; without this every act() call warns and defers.
@@ -95,15 +95,17 @@ function rerenderSettings(current: SettingsSnapshot, actions: SettingsActions = 
 const row = (el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`[data-picker-id="${id}"]`)!
 /** Open one source, or the Advanced section, and return what it shows. */
 function openSource(el: HTMLElement, id: string): HTMLElement {
-  act(() => { row(el, id).querySelector<HTMLButtonElement>('.dsh_ref_picker_expand')!.click() })
-  return row(el, id).querySelector<HTMLElement>('.dsh_ref_picker_details')!
+  act(() => { row(el, id).querySelector<HTMLButtonElement>('.dsh_ref_at_open')!.click() })
+  return row(el, id).querySelector<HTMLElement>('.dsh_ref_at_details')!
 }
 function openAdvanced(el: HTMLElement): HTMLElement {
-  act(() => { el.querySelector<HTMLButtonElement>('.dsh_ref_advanced>button')!.click() })
+  act(() => { el.querySelector<HTMLButtonElement>('[aria-controls="dsh-ref-advanced"]')!.click() })
   return el.querySelector<HTMLElement>('.dsh_ref_advanced')!
 }
 const renderAdvanced = (current: SettingsSnapshot, actions: SettingsActions = {}) => openAdvanced(renderSettings(current, actions))
 const buttonNamed = (el: ParentNode, name: string) => Array.from(el.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === name)
+const labelled = (el: ParentNode, name: string) => el.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+const menuIds = (el: ParentNode) => Array.from(el.querySelectorAll<HTMLElement>('[data-picker-id]')).map(item => item.dataset.pickerId)
 const toggleNamed = (el: ParentNode, name: string) => Array.from(el.querySelectorAll<HTMLButtonElement>('button[role="switch"]')).find(item => item.getAttribute('aria-label') === name) ?? null
 async function choose(trigger: HTMLElement, name: string): Promise<void> {
   await act(async () => { trigger.click() })
@@ -114,36 +116,36 @@ function type(input: HTMLInputElement, value: string): void {
   setNativeValue(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
 }
 
-it('previews saved source order, switches and row limits using sample data', () => {
+it('is the @ menu itself: groups in saved order with sample rows, the others below to add', () => {
   const picker = defaultPickerSettings()
   const current = { settings: { ...settings, picker, enabledProviders: [] as ChatProvider[], enabledAgents: ['codex'] as LocalAgent[] } }
   const el = renderSettings(current)
-  const group = (id: string) => el.querySelector(`[data-preview-group="${id}"]`)
-  expect(group('files')?.textContent).toContain('Show 1 more')
-  expect(group('agents')?.textContent).toContain('Codex')
-  expect(group('conversations')).toBeNull()
-  act(() => { row(el, 'files').querySelector('button')!.focus() })
-  expect(group('files')?.querySelector('[data-preview-selected]')?.textContent).toBe('README.md')
+  expect(row(el, 'files').querySelectorAll('.dsh_ref_at_row:not(.is_more)')).toHaveLength(3)
+  expect(row(el, 'files').textContent).toContain('Show 5 more')
+  expect(row(el, 'agents').textContent).toContain('Codex')
+  expect(row(el, 'conversations').querySelector('.dsh_ref_at_row')).toBeNull()
+  expect(row(el, 'conversations').textContent).toContain('Connect a platform')
 
   picker.files.order = 80
   picker.files.limit = 4
   picker.agents.enabled = false
   rerenderSettings({ settings: { ...current.settings, enabledProviders: ['kimi'], picker: { ...picker } } })
-  expect(group('agents')).toBeNull()
-  expect(group('conversations')?.textContent).toContain('Kimi')
-  expect(group('files')?.textContent).toContain('tests/app.spec.ts')
-  expect(Array.from(el.querySelectorAll('[data-preview-group]')).map(node => node.getAttribute('data-preview-group'))).toEqual(['sessions', 'conversations', 'drives', 'plugins', 'files', 'commands', 'skills'])
+  expect(row(el, 'conversations').textContent).toContain('Kimi')
+  expect(row(el, 'files').textContent).toContain('tests/app.spec.ts')
+  expect(menuIds(el)).toEqual(['sessions', 'conversations', 'drives', 'plugins', 'files', 'commands', 'skills'])
+  expect(Array.from(el.querySelectorAll('[data-picker-add]')).map(item => item.getAttribute('data-picker-add'))).toEqual(['agents'])
 })
+
+const rowBox = (el: ParentNode) => el.querySelector<HTMLInputElement>('.dsh_ref_at_steps input')!
 
 describe('cloud-drive download directory', () => {
   it('opens one source at a time and offers nothing to open where there are no options', () => {
     const el = renderSettings({ settings })
-    expect(row(el, 'agents').firstElementChild?.className).toBe('dsh_ref_picker_order')
-    expect(row(el, 'agents').querySelector('.dsh_ref_picker_details')).toBeNull()
+    expect(row(el, 'agents').querySelector('.dsh_ref_at_details')).toBeNull()
     openSource(el, 'agents')
-    expect(row(el, 'agents').querySelector('.dsh_ref_picker_details')).not.toBeNull()
-    expect(row(el, 'drives').querySelector('.dsh_ref_picker_details')).toBeNull()
-    const openable = Array.from(el.querySelectorAll('.dsh_ref_picker_expand')).map(button => button.closest('[data-picker-id]')?.getAttribute('data-picker-id'))
+    expect(row(el, 'agents').querySelector('.dsh_ref_at_details')).not.toBeNull()
+    expect(row(el, 'drives').querySelector('.dsh_ref_at_details')).toBeNull()
+    const openable = Array.from(el.querySelectorAll('.dsh_ref_at_open')).map(button => button.closest('[data-picker-id]')?.getAttribute('data-picker-id'))
     expect(openable).toEqual(['agents', 'conversations', 'drives'])
   })
   const directoryInput = (el: HTMLElement) => el.querySelector<HTMLInputElement>('input[aria-label="Cloud-drive download directory"]')!
@@ -319,13 +321,38 @@ describe('settings update bar', () => {
     expect(update.compareDocumentPosition(workspace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('keeps an opened source while the advanced settings open and close', () => {
+    const el = renderSettings({ settings })
+    expect(el.querySelector('.dsh_ref_advanced')).toBeNull()
+    openSource(el, 'agents')
+    expect(openAdvanced(el)).not.toBeNull()
+    expect(openAdvanced(el)).toBeNull()
+    expect(row(el, 'agents').querySelector('.dsh_ref_at_details')).not.toBeNull()
+  })
+
+  it('shows the logo and name at the top of the settings', () => {
+    const header = renderSettings({ settings }).querySelector('.dsh_ref_header')!
+    expect(header.firstElementChild?.querySelector('img')).toBeTruthy()
+    expect(header.querySelector('h2')?.textContent).toBe('Reference Anything')
+  })
+
   it('switches Kubai Icons without losing the selected color', async () => {
     const save = vi.fn(async () => {})
     const picker = { ...defaultPickerSettings(), iconStyle: 'vivid' as const, iconColor: '#4176e6' }
     const el = renderSettings({ settings: { ...settings, picker } }, { save })
     expect(el.querySelector('.dsh_ref_icon_colors')).toBeTruthy()
-    await act(async () => { toggleNamed(el, 'Kubai Icons')!.click() })
+    await act(async () => { labelled(el, 'Simple').click() })
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ picker: expect.objectContaining({ iconStyle: 'minimal', iconColor: '#4176e6' }) }))
+  })
+
+  it('draws each icon style in its own look and moves between them with the arrow keys', async () => {
+    const save = vi.fn(async (_value: SettingsRecord) => {})
+    const el = renderSettings({ settings: { ...settings, picker: defaultPickerSettings() } }, { save })
+    expect(labelled(el, 'Simple').querySelector('.kubai-icon,.dsh_ref_lucide_alt')).toBeNull()
+    expect(labelled(el, 'Kubai Icons').querySelectorAll('svg.kubai-icon')).toHaveLength(2)
+    await act(async () => { labelled(el, 'Simple').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
+    expect(document.activeElement).toBe(labelled(el, 'Kubai Icons'))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ picker: expect.objectContaining({ iconStyle: 'vivid' }) }))
   })
 
   it('keeps the version, the update check, the guide and the repository link below the settings', async () => {
@@ -337,7 +364,7 @@ describe('settings update bar', () => {
     expect(footer.querySelector('a')).toMatchObject({ href: 'https://github.com/Chael-Chael/dsh-reference-anything', target: '_blank' })
     await act(async () => { buttonNamed(footer, 'Check for updates')!.click() })
     expect(checkUpdate).toHaveBeenCalledOnce()
-    act(() => { buttonNamed(footer, 'Show the guide again')!.click() })
+    await choose(buttonNamed(footer, 'Help')!, 'Show the guide again')
     expect(openGuide).toHaveBeenCalledOnce()
   })
 
@@ -371,7 +398,7 @@ describe('settings update bar', () => {
   it('shows the installed version release notes when up to date', async () => {
     const el = renderSettings({ settings, update: { ...currentUpdate, releaseNotes: 'Current release notes' } })
 
-    await act(async () => { buttonNamed(el.querySelector('.dsh_ref_footer')!, 'View release notes')!.click() })
+    await choose(buttonNamed(el.querySelector('.dsh_ref_footer')!, 'Help')!, 'View release notes')
     expect(el.querySelector('.dsh_ref_update_notes')?.textContent).toContain('Current release notes')
   })
 })
@@ -389,9 +416,12 @@ describe('local agents', () => {
     const listed = Array.from(details.querySelectorAll<HTMLElement>('[data-local-agent]'))
     expect(listed.map(item => item.dataset.localAgent)).toEqual(['claude-code', 'codex', 'trae'])
     for (const item of listed) expect(item.querySelector('img')?.getAttribute('src')).toMatch(/^data:image\/svg\+xml,/)
-    expect(listed[0]!.textContent).toContain((1207).toLocaleString())
-    expect(listed[0]!.title).toBe('/home/me/.claude/projects')
-    expect(listed[2]!.textContent).toContain('Import only')
+    const caption = () => details.querySelector('.dsh_ref_agents_foot small')!.textContent
+    expect(caption()).toBe(`Lit ones appear in the menu. Chats: ${(1210).toLocaleString()}`)
+    act(() => { listed[0]!.focus() })
+    expect(caption()).toBe(`Claude Code · Chats: ${(1207).toLocaleString()}`)
+    expect(listed[0]!.title).toContain('/home/me/.claude/projects')
+    expect(listed[2]!.title).toContain('Import only')
     await act(async () => { toggleNamed(details, 'Codex')!.click() })
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ enabledAgents: settings.enabledAgents.filter(agent => agent !== 'codex') }))
   })
@@ -401,7 +431,12 @@ describe('local agents', () => {
     const details = openSource(el, 'agents')
     expect(Array.from(details.querySelectorAll<HTMLElement>('[data-local-agent]')).map(item => item.dataset.localAgent)).toEqual(['codex', 'cursor'])
     expect(toggleNamed(details, 'Codex')!.getAttribute('aria-checked')).toBe('false')
-    expect(details.querySelector('[data-local-agent="codex"] .dsh_ref_line_count')).toBeNull()
+    expect(toggleNamed(details, 'Codex')!.title).toBe('Codex')
+  })
+  it('names an Agent that could not be scanned without waiting for the pointer', () => {
+    const details = openSource(renderSettings({ settings, agentStats: [...found, { agent: 'kimi' as const, conversations: 0, detected: true, error: 'cannot open database' }] }), 'agents')
+    expect(details.querySelector('.dsh_ref_agents_foot .dsh_ref_line_error')?.textContent).toBe(`Kimi · ${en['settings.agentScanFailed']}`)
+    expect(toggleNamed(details, 'Kimi')!.title).toContain('cannot open database')
   })
   it('adds an Agent from another folder', async () => {
     const pick = vi.fn(async (_agent: LocalAgent) => {})
@@ -470,7 +505,7 @@ describe('web platforms', () => {
     const save = vi.fn(async (_value: SettingsRecord) => {})
     const details = openSource(renderSettings({ settings: { ...some, historyMode: 'offline-mirror' } }, { save }), 'conversations')
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
-    const store = toggleNamed(details, 'Store chat text on this computer')!
+    const store = toggleNamed(details, en['page.storeText'])!
     await act(async () => { store.click() })
     expect(confirm.mock.calls[0]?.[0]).toContain('deletes the web chat text')
     expect(save).not.toHaveBeenCalled()
@@ -641,19 +676,23 @@ describe('general settings editing', () => {
     expect(toggleNamed(advanced, 'Confirm before importing')).toBeNull()
   })
 
-  it('saves the local-plugin switch off and on without changing other sources', async () => {
+  it('takes a source out of the menu and puts it back in its place, with the focus following', async () => {
     const saved: SettingsRecord[] = []
     const initial = { ...settings, picker: defaultPickerSettings() }
     const actions = { save: async (value: SettingsRecord) => { saved.push(value) } }
     const el = renderSettings({ settings: initial }, actions)
-    const toggle = () => el.querySelector<HTMLButtonElement>('[data-picker-id="plugins"] button[role="switch"]')!
-    expect(toggle().getAttribute('aria-checked')).toBe('true')
-    await act(async () => { toggle().click() })
+    const before = menuIds(el)
+    await act(async () => { labelled(row(el, 'plugins'), `Remove ${en['source.plugins']} from the menu`).click() })
     expect(saved[0]?.picker).toEqual({ ...initial.picker, plugins: { ...initial.picker.plugins, enabled: false } })
     rerenderSettings({ settings: saved[0]! }, actions)
-    expect(toggle().getAttribute('aria-checked')).toBe('false')
-    await act(async () => { toggle().click() })
+    expect(row(el, 'plugins')).toBeNull()
+    const add = el.querySelector<HTMLButtonElement>('[data-picker-add="plugins"]')!
+    expect(document.activeElement).toBe(add)
+    await act(async () => { add.click() })
     expect(saved[1]?.picker).toEqual(initial.picker)
+    rerenderSettings({ settings: saved[1]! }, actions)
+    expect(menuIds(el)).toEqual(before)
+    expect(document.activeElement?.closest('[data-picker-id]')?.getAttribute('data-picker-id')).toBe('plugins')
   })
 
   it('moves a source with the arrow keys and keeps the focus on it', async () => {
@@ -661,48 +700,71 @@ describe('general settings editing', () => {
     const initial = { ...settings, picker: defaultPickerSettings() }
     const actions = { save: async (value: SettingsRecord) => { saved.push(value) } }
     const el = renderSettings({ settings: initial }, actions)
-    const ids = () => Array.from(el.querySelectorAll<HTMLElement>('[data-picker-id]')).map(item => item.dataset.pickerId)
+    const ids = () => menuIds(el)
     expect(ids().slice(0, 3)).toEqual(['files', 'agents', 'sessions'])
-    const press = async (id: string, key: string) => { await act(async () => { row(el, id).querySelector('.dsh_ref_picker_drag_handle')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) }) }
+    const press = async (id: string, key: string) => { await act(async () => { row(el, id).querySelector('[data-part="move"]')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) }) }
     await press('files', 'ArrowUp')
     expect(saved).toHaveLength(0)
+    expect(el.querySelector('.dsh_ref_drag_hint')?.getAttribute('aria-label')).toBe('Try dragging')
     await press('files', 'ArrowDown')
+    expect(el.querySelector('.dsh_ref_drag_hint')).toBeNull()
     rerenderSettings({ settings: saved[0]! }, actions)
     expect(ids().slice(0, 3)).toEqual(['agents', 'files', 'sessions'])
     expect(document.activeElement?.closest('[data-picker-id]')?.getAttribute('data-picker-id')).toBe('files')
   })
 
-  it('moves a source switch at once and shows progress until the Host reloads it', async () => {
+  it('moves past a source outside the menu without changing where that one belongs', async () => {
+    const saved: SettingsRecord[] = []
+    const picker = defaultPickerSettings()
+    picker.agents.enabled = false
+    const el = renderSettings({ settings: { ...settings, picker } }, { save: async value => { saved.push(value) } })
+    expect(menuIds(el).slice(0, 2)).toEqual(['files', 'sessions'])
+    await act(async () => { row(el, 'files').querySelector('[data-part="move"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
+    const next = saved[0]!.picker!
+    expect([next.sessions.order, next.agents.order, next.files.order]).toEqual([0, 1, 2])
+  })
+
+  it('takes a source out at once and shows progress until the Host reloads it', async () => {
     const initial = { ...settings, picker: defaultPickerSettings() }
     const pending = deferred<boolean>()
     const calls: [string, boolean][] = []
     const actions = { setGroupPlugin: (group: string, enabled: boolean) => { calls.push([group, enabled]); return pending.promise } }
     const loaded = ['file', 'local-plugin', 'local-agent', 'menu']
     const el = renderSettings({ settings: initial, loadedSources: loaded }, actions)
-    const line = () => el.querySelector<HTMLElement>('[data-picker-id="agents"] .dsh_ref_picker_toggle')!
-    const toggle = () => line().querySelector<HTMLButtonElement>('button[role="switch"]')!
+    const add = () => el.querySelector<HTMLButtonElement>('[data-picker-add="agents"]')!
     openSource(el, 'agents')
 
-    await act(async () => { toggle().click() })
-    expect(toggle().getAttribute('aria-checked')).toBe('false')
-    expect(toggle().disabled).toBe(true)
-    expect(line().getAttribute('aria-busy')).toBe('true')
-    expect(line().querySelector('[role="status"]')?.textContent).toBe(en['settings.sourceDisabling'])
-    expect(row(el, 'agents').querySelector('.dsh_ref_picker_details')?.classList.contains('is_source_pending')).toBe(true)
-    await act(async () => { toggle().click() })
+    await act(async () => { row(el, 'agents').querySelector<HTMLButtonElement>('[data-part="toggle"]')!.click() })
+    expect(row(el, 'agents')).toBeNull()
+    expect(add().getAttribute('aria-busy')).toBe('true')
+    expect(add().querySelector('[role="status"]')?.textContent).toBe(en['settings.sourceDisabling'])
+    await act(async () => { add().click() })
     expect(calls).toEqual([['agents', false]])
 
     rerenderSettings({ settings: initial, loadedSources: loaded.filter(id => id !== 'local-agent') }, actions)
     await act(async () => { pending.resolve(true); await pending.promise })
-    expect(line().classList.contains('is_pending')).toBe(false)
-    expect(toggle().disabled).toBe(false)
-    expect(toggle().getAttribute('aria-checked')).toBe('false')
-    expect(row(el, 'agents').querySelector('.dsh_ref_picker_details, .dsh_ref_picker_expand')).toBeNull()
+    expect(add().hasAttribute('aria-busy')).toBe(false)
+    expect(row(el, 'agents')).toBeNull()
+  })
+
+  it('folds Agents without chats and keeps a switched-off Agent in place', async () => {
+    const stat = (agent: LocalAgent, conversations: number) => ({ agent, conversations, detected: true })
+    const agents: LocalAgent[] = ['claude-code', 'codex', 'cursor', 'pi', 'gemini-cli']
+    const current = { settings: { ...settings, enabledAgents: agents } }
+    const el = renderSettings({ ...current, agentStats: [stat('claude-code', 4), stat('codex', 2), stat('cursor', 0), stat('pi', 0), stat('gemini-cli', 0)] })
+    const details = openSource(el, 'agents')
+    const names = () => Array.from(details.querySelectorAll('[data-local-agent]')).map(item => item.getAttribute('data-local-agent'))
+    expect(names()).toHaveLength(2)
+    await act(async () => { labelled(details, '3 more without chats').click() })
+    expect(names()).toHaveLength(5)
+    await act(async () => { labelled(details, 'Hide those without chats').click() })
+    rerenderSettings({ settings: { ...settings, enabledAgents: ['claude-code'] }, agentStats: [stat('claude-code', 4), stat('codex', 0), stat('cursor', 0), stat('pi', 0), stat('gemini-cli', 0)] })
+    expect(names()).toContain('codex')
   })
 
   it('omits web chat thinking by default and saves the choice to include it', async () => {
     const saved: SettingsRecord[] = []
-    const thinking = toggleNamed(renderAdvanced({ settings }, { save: async value => { saved.push(value) } }), 'Include thinking in references')!
+    const thinking = toggleNamed(openSource(renderSettings({ settings }, { save: async value => { saved.push(value) } }), 'conversations'), en['page.thinking'])!
     expect(thinking.getAttribute('aria-checked')).toBe('false')
     await act(async () => { thinking.click() })
     expect(saved.at(-1)?.includeThinking).toBe(true)
@@ -712,36 +774,109 @@ describe('general settings editing', () => {
     const saved: SettingsRecord[] = []
     const actions = { save: async (value: SettingsRecord) => { saved.push(value) } }
     const el = renderSettings({ settings }, actions)
-    const input = openAdvanced(el).querySelector<HTMLInputElement>('input[aria-label="Days of web chats to keep"]')!
+    const details = openSource(el, 'conversations')
+    const range = () => details.querySelector<HTMLButtonElement>('button[aria-label="Keep web chats for"]')!
+    const chosen = () => range().textContent
+    const pick = (name: string) => choose(range(), name)
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
-    expect(input.value).toBe('')
-    expect(input.placeholder).toBe('No limit')
+    expect(chosen()).toBe('No limit')
 
-    await act(async () => { type(input, '60') })
+    await pick('90 days')
     expect(confirm.mock.calls[0]?.[0]).toContain('deleted from this computer')
     expect(saved).toEqual([])
-    expect(input.value).toBe('')
-
-    await act(async () => { type(input, '60') })
-    expect(saved.at(-1)?.syncHistoryDays).toBe(60)
-    rerenderSettings({ settings: { ...settings, syncHistoryDays: 60 } }, actions)
-    confirm.mockClear()
-    await act(async () => { type(input, '0') })
-    expect(input.value).toBe('60')
-    await act(async () => { type(input, '90') })
+    await pick('90 days')
     expect(saved.at(-1)?.syncHistoryDays).toBe(90)
-    await act(async () => { type(input, '') })
+
+    // A number typed in an older version stays selected instead of being rounded.
+    rerenderSettings({ settings: { ...settings, syncHistoryDays: 60 } }, actions)
+    expect(chosen()).toBe('60 days')
+    confirm.mockClear()
+    await pick('1 year')
+    expect(saved.at(-1)?.syncHistoryDays).toBe(365)
+    await pick('No limit')
     expect(saved.at(-1)?.syncHistoryDays).toBeNull()
     expect(confirm).not.toHaveBeenCalled()
-    await act(async () => { type(input, '30') })
+    await pick('30 days')
     expect(confirm).toHaveBeenCalledOnce()
   })
 
-  it('switches the menu between short groups and everything at once', async () => {
+  it('offers the OpenCLI path only when it was not found or was already set', () => {
+    const el = renderSettings({ settings })
+    const field = () => el.querySelector(`.dsh_ref_advanced input[aria-label="${en['settings.opencli']}"]`)
+    openAdvanced(el)
+    expect(field()).toBeNull()
+    rerenderSettings({ settings, health: { version: '2.0.3', opencliCompatible: true } as SettingsSnapshot['health'] })
+    expect(field()).toBeNull()
+    rerenderSettings({ settings, health: { version: '', opencliCompatible: false } as SettingsSnapshot['health'] })
+    expect(field()).not.toBeNull()
+    rerenderSettings({ settings: { ...settings, opencliPath: 'C:/tools/opencli.exe' } })
+    expect(field()).not.toBeNull()
+  })
+
+  it('shows a drive failure on the drive row and nowhere else', () => {
+    const el = renderSettings({ settings, openListError: 'cannot read folder' })
+    expect(row(el, 'drives').querySelector('[role="alert"]')?.textContent).toBe('cannot read folder')
+    expect(el.querySelector('.dsh_ref_error')).toBeNull()
+    rerenderSettings({ settings, openListError: `gateway/internal: ${DRIVE_STORE_UNREADABLE}` })
+    expect(row(el, 'drives').querySelector('[role="alert"]')?.textContent).toBe(en['cloud.folderUnreadable'])
+  })
+
+  it('steps the rows of every group up to everything and back', async () => {
     const saved: SettingsRecord[] = []
-    const all = toggleNamed(renderAdvanced({ settings: { ...settings, picker: defaultPickerSettings() } }, { save: async value => { saved.push(value) } }), 'Show all results in the @ menu at once')!
-    await act(async () => { all.click() })
+    const actions = { save: async (value: SettingsRecord) => { saved.push(value) } }
+    const el = renderSettings({ settings: { ...settings, picker: defaultPickerSettings() } }, actions)
+    const shown = () => rowBox(el).value || rowBox(el).placeholder
+    const step = async (name: string) => { await act(async () => { labelled(el, name).click() }); rerenderSettings({ settings: saved.at(-1)! }, actions) }
+    expect(shown()).toBe('3')
+    await step('Fewer rows per group')
+    expect(shown()).toBe('2')
+    expect(row(el, 'files').querySelectorAll('.dsh_ref_at_row:not(.is_more)')).toHaveLength(2)
+    await step('More rows per group')
+    // Three rows is the stored default, which also keeps its longer list while searching.
+    expect(saved.at(-1)?.picker).toEqual({ ...defaultPickerSettings(), exactRows: false })
+    await step('More rows per group'); await step('More rows per group'); await step('More rows per group')
     expect(saved.at(-1)?.picker?.displayMode).toBe('native-scroll')
+    expect(shown()).toBe('All')
+    expect(labelled(el, 'More rows per group').disabled).toBe(true)
+    await step('Fewer rows per group')
+    expect(saved.at(-1)?.picker).toMatchObject({ displayMode: 'collapse', files: { limit: 8 }, skills: { limit: 8 } })
+  })
+
+  it('says so when groups were given different row counts in an older version', () => {
+    const picker = defaultPickerSettings()
+    picker.files.limit = 12
+    const box = rowBox(renderSettings({ settings: { ...settings, picker } }))
+    expect([box.value, box.placeholder]).toEqual(['', 'Mixed'])
+  })
+
+  it('takes a typed number of rows, everything when emptied, and keeps the old number on Escape', async () => {
+    const saved: SettingsRecord[] = []
+    const actions = { save: async (value: SettingsRecord) => { saved.push(value) } }
+    const el = renderSettings({ settings: { ...settings, picker: defaultPickerSettings() } }, actions)
+    const type = async (text: string, key = 'Enter') => {
+      const box = rowBox(el)
+      act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, text); box.dispatchEvent(new Event('input', { bubbles: true })) })
+      await act(async () => { box.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+      if (saved.length) rerenderSettings({ settings: saved.at(-1)! }, actions)
+    }
+    await type('9', 'Escape')
+    expect([rowBox(el).value, saved.length]).toEqual(['3', 0])
+    await type('3')
+    expect(saved).toHaveLength(0)
+    // Six is also the stored "not chosen" number, so it is marked as typed.
+    await type('6')
+    expect(rowBox(el).value).toBe('6')
+    expect(saved.at(-1)?.picker).toMatchObject({ exactRows: true, files: { limit: 6 }, drives: { limit: 6 } })
+    await type('1２x')
+    expect(saved.at(-1)?.picker).toMatchObject({ exactRows: false, files: { limit: 12 } })
+    await type('99')
+    expect(rowBox(el).value).toBe('50')
+    await type('0')
+    expect(rowBox(el).value).toBe('1')
+    await type('')
+    expect([rowBox(el).value, rowBox(el).placeholder, saved.at(-1)?.picker?.displayMode]).toEqual(['', 'All', 'native-scroll'])
+    await type('3')
+    expect(saved.at(-1)?.picker).toEqual({ ...defaultPickerSettings(), exactRows: false })
   })
 
   it('sets a shortcut for a group and for one Agent in it', async () => {
@@ -764,7 +899,7 @@ describe('general settings editing', () => {
     const changed = { ...settings, autoSyncMinutes: 15, picker: { ...picker, files: { ...picker.files, limit: 12, shortcut: 'f' }, groups: { notes: { ...picker.files, sort: 'name' as const } } } }
     const advanced = renderAdvanced({ settings: changed }, { save: async value => { saved.push(value) } })
     await act(async () => { buttonNamed(advanced, 'Restore defaults')!.click() })
-    expect(saved).toEqual([{ ...changed, autoSyncMinutes: 60, picker: { ...picker, files: { ...picker.files, shortcut: 'f' }, groups: { notes: picker.files } } }])
+    expect(saved).toEqual([{ ...changed, autoSyncMinutes: 60, picker: { ...picker, files: { ...picker.files, limit: 12, shortcut: 'f' }, groups: { notes: picker.files } } }])
   })
 
   it('starts a source-writing chat from the banner and leaves settings', () => {
@@ -776,21 +911,20 @@ describe('general settings editing', () => {
     expect(without.querySelector('.dsh_ref_locked_source')).toBeNull()
     const el = render(<ConversationSettings close={() => { calls.push('close') }} writeSource={() => { calls.push('write') }} {...props} />)
     const banner = el.querySelector('.dsh_ref_locked_source')!
-    expect(banner.parentElement?.classList.contains('dsh_ref_picker_list')).toBe(true)
-    expect(banner.parentElement?.lastElementChild).toBe(banner)
+    expect(banner.previousElementSibling?.classList.contains('dsh_ref_at')).toBe(true)
     expect(banner.hasAttribute('data-picker-id')).toBe(false)
     act(() => { banner.querySelector('button')!.click() })
     expect(calls).toEqual(['write', 'close'])
   })
 
-  it('marks plugin-provided @ sources with a badge', () => {
+  it('marks bundled and external plugin sources, and says what removing a bundled one unloads', () => {
     const current: SettingsSnapshot = { settings: { ...settings, picker: defaultPickerSettings() }, loading: true }
     const useScope = ((selector: (value: SettingsSnapshot) => unknown) => selector(current)) as never
     const el = render(<ConversationSettings close={() => {}} useWorkspaces={(() => []) as never} useScope={useScope} save={noop} sync={noop} cancel={noop} refresh={noop} setupAll={noop} discoverOpenCli={noop} installOpenCli={noop} useProfile={noop} install={noop} restartDaemon={noop} checkUpdate={noop} installUpdate={noop} browse={noop} deleteConversation={noop} clearProvider={noop} refreshStats={noop} registeredGroups={() => [{ id: 'notes', label: 'Notes' }]} t={t} />)
-    const badged = Array.from(el.querySelectorAll('.dsh_ref_picker_row')).filter(row => row.querySelector('.dsh_ref_source_badge')).map(row => row.getAttribute('data-picker-id')).sort()
-    expect(badged).toEqual(['agents', 'conversations', 'drives', 'notes', 'plugins'])
-    expect(Array.from(el.querySelectorAll('.dsh_ref_source_badge.is_external')).map(badge => badge.closest('[data-picker-id]')?.getAttribute('data-picker-id'))).toEqual(['notes'])
-    expect(el.querySelector('[data-picker-id="agents"] .dsh_ref_source_badge')?.getAttribute('title')).toContain('reference-local-agent')
+    const badged = (selector: string) => Array.from(el.querySelectorAll(`[data-picker-id] ${selector}`)).map(badge => badge.closest('[data-picker-id]')?.getAttribute('data-picker-id')).sort()
+    expect(badged('.dsh_ref_source_badge')).toEqual(['agents', 'conversations', 'drives', 'notes', 'plugins'])
+    expect(badged('.dsh_ref_source_badge.is_external')).toEqual(['notes'])
+    expect(row(el, 'agents').querySelector('[data-part="toggle"]')?.getAttribute('title')).toContain('reference-local-agent')
   })
 
 })

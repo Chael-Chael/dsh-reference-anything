@@ -1,7 +1,7 @@
 /** The one "Advanced" section, and the choices whose control is gone. */
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { DEFAULT_PICKER_LIMIT, LOCAL_AGENT_LABEL, defaultPickerSettings, defaultSettingsRecord, pickerSourceSchema, type LocalAgent, type PickerSettings, type PickerSource, type PickerSourceSettings, type SettingsRecord } from '../wire.ts'
+import { LOCAL_AGENT_LABEL, defaultPickerSettings, defaultSettingsRecord, pickerSourceSchema, type LocalAgent, type PickerSettings, type PickerSource, type PickerSourceSettings, type SettingsRecord } from '../wire.ts'
 import type { SettingsSnapshot } from './components.tsx'
 import { KUBAI_COLOR_PRESETS } from './provider-icons.tsx'
 import { DshMenuSelect, DshSwitch, PROVIDER_LABEL, SettingRow, TextField, type T } from './settings-controls.tsx'
@@ -16,9 +16,9 @@ export function withoutRetiredChoices(settings: SettingsRecord): SettingsRecord 
   const plain = defaultPickerSettings()
   let changed = settings.detailConcurrency !== defaults.detailConcurrency || settings.autoSyncMinutes !== defaults.autoSyncMinutes || settings.inputRenderMode !== defaults.inputRenderMode
   const group = <V extends PickerSourceSettings>(value: V): V => {
-    if (value.limit === DEFAULT_PICKER_LIMIT && value.maxCandidates === 50 && value.sort === 'updated') return value
+    if (value.maxCandidates === 50 && value.sort === 'updated') return value
     changed = true
-    return { ...value, limit: DEFAULT_PICKER_LIMIT, maxCandidates: 50, sort: 'updated' }
+    return { ...value, maxCandidates: 50, sort: 'updated' }
   }
   let next = picker
   if (picker) {
@@ -59,22 +59,13 @@ export function AdvancedSettings({ state, picker, groups, agents, sourceOn, save
   const saveAgents = (next: Partial<PickerSettings['agents']>) => { savePicker({ agents: { ...picker.agents, ...next } }) }
   const importReady = state.chatImport?.state === 'ready' && sourceOn('agents')
   const restored = withoutRetiredChoices(settings)
-  const saveHistoryDays = (text: string): boolean | void => {
-    const days = text.trim() === '' ? null : Number(text)
-    if (days !== null && !(Number.isInteger(days) && days >= 1 && days <= 36500)) return false
-    if (days !== null && (settings.syncHistoryDays === null || days < settings.syncHistoryDays) && !window.confirm(t('page.historyShorter', { days }))) return false
-    void save({ ...settings, syncHistoryDays: days })
-  }
+  /** Found by itself in nearly every setup, so it is offered only when that failed or a path was already chosen. */
+  const openCliNeeded = settings.opencliPath !== 'opencli' || (state.health !== undefined && !(state.health.version && state.health.opencliCompatible))
   return <>
     <ShortcutRow picker={picker} groups={groups} agents={agents} state={state} sourceOn={sourceOn} patchGroup={patchGroup} t={t} />
-    <Toggle label={t('page.expandAll')} checked={picker.displayMode === 'native-scroll'} onChange={on => { savePicker({ displayMode: on ? 'native-scroll' : 'collapse' }) }} />
     {importReady && <Toggle label={t('page.confirmImport')} checked={!picker.agents.skipConfirmation} onChange={on => { saveAgents({ skipConfirmation: !on }) }} />}
     {importReady && <Toggle label={t('page.summary')} checked={picker.agents.showSummary} onChange={showSummary => { saveAgents({ showSummary }) }} />}
-    {sourceOn('conversations') && <>
-      <Toggle label={t('page.thinking')} checked={settings.includeThinking} onChange={includeThinking => { void save({ ...settings, includeThinking }) }} />
-      <SettingRow label={t('page.historyDays')}><TextField type="number" min={1} max={36500} inputMode="numeric" label={t('page.historyDays')} value={settings.syncHistoryDays === null ? '' : String(settings.syncHistoryDays)} placeholder={t('page.noLimit')} onCommit={saveHistoryDays} /></SettingRow>
-      <SettingRow label={t('settings.opencli')}><TextField label={t('settings.opencli')} value={settings.opencliPath === 'opencli' ? '' : settings.opencliPath} placeholder={t('page.builtIn')} onCommit={path => { void save({ ...settings, opencliPath: path.trim() || 'opencli' }).then(refresh) }} /></SettingRow>
-    </>}
+    {sourceOn('conversations') && openCliNeeded && <SettingRow label={t('settings.opencli')}><TextField label={t('settings.opencli')} value={settings.opencliPath === 'opencli' ? '' : settings.opencliPath} placeholder={t('page.builtIn')} onCommit={path => { void save({ ...settings, opencliPath: path.trim() || 'opencli' }).then(refresh) }} /></SettingRow>}
     {sourceOn('drives') && <DownloadDirectory state={state} save={save} pickDownloadDirectory={pickDownloadDirectory} openDownloadDirectory={openDownloadDirectory} t={t} />}
     {restored && <SettingRow label={t('page.retired')}><Button type="button" onClick={() => { void save(restored) }}>{t('page.restore')}</Button></SettingRow>}
   </>
@@ -185,7 +176,7 @@ export function DownloadDirectory({ state, save, pickDownloadDirectory, openDown
     }
   }
   return <SettingRow label={t('cloud.downloadDirectory')}>
-    <div className="dsh_ref_cloud_download"><Input aria-label={t('cloud.downloadDirectory')} value={downloadDirectory} placeholder={state.storage?.systemTempDirectory ?? t('cloud.downloadDirectoryPlaceholder')} disabled={downloadDirectoryBusy} onChange={event => { setDownloadDirectory(event.target.value) }} onBlur={commitDownloadDirectory} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitDownloadDirectory() } }} />
-      <Button type="button" disabled={downloadDirectoryBusy} onClick={() => { void chooseDownloadDirectory() }}>{t('cloud.chooseDirectory')}</Button><Button type="button" disabled={downloadDirectoryBusy} onClick={() => { void openDownloadDirectory?.() }}>{t('cloud.openDirectory')}</Button>{configuredDownloadDirectory && <Button type="button" disabled={downloadDirectoryBusy} onClick={() => { setDownloadDirectory(''); void saveDownloadDirectory('') }}>{t('cloud.resetDownloadDirectory')}</Button>}</div>
+    <div className="dsh_ref_cloud_download"><Button type="button" disabled={downloadDirectoryBusy} onClick={() => { void chooseDownloadDirectory() }}>{t('cloud.chooseDirectory')}</Button><Button type="button" disabled={downloadDirectoryBusy} onClick={() => { void openDownloadDirectory?.() }}>{t('cloud.openDirectory')}</Button>{configuredDownloadDirectory && <Button type="button" disabled={downloadDirectoryBusy} onClick={() => { setDownloadDirectory(''); void saveDownloadDirectory('') }}>{t('cloud.resetDownloadDirectory')}</Button>}
+      <Input aria-label={t('cloud.downloadDirectory')} value={downloadDirectory} placeholder={state.storage?.systemTempDirectory ?? t('cloud.downloadDirectoryPlaceholder')} disabled={downloadDirectoryBusy} onChange={event => { setDownloadDirectory(event.target.value) }} onBlur={commitDownloadDirectory} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitDownloadDirectory() } }} /></div>
   </SettingRow>
 }

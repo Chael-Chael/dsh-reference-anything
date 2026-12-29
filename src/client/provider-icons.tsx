@@ -304,8 +304,10 @@ function KubaiLogo({ kind, size }: { kind: PickerIconKind | 'lock' | 'whale'; si
   return <span className="dsh_ref_kubai_icon" aria-hidden ref={node => { if (node !== null && node.firstChild === null) { const icon = createKubaiIcon(kind, size); if (icon) node.append(icon) } }} />
 }
 
-export function PickerSourceLogo({ kind, size = 18 }: { kind: PickerIconKind | 'lock' | 'whale'; size?: number }) {
-  const kubai = KUBAI_PICKER_ICON[kind] === undefined ? null : <KubaiLogo kind={kind} size={size} />
+/** Mounts both styles and lets the root attribute pick one; `look` mounts that style only. */
+export function PickerSourceLogo({ kind, size = 18, look }: { kind: PickerIconKind | 'lock' | 'whale'; size?: number; look?: 'minimal' | 'vivid' }) {
+  if (look === 'vivid') return <KubaiLogo kind={kind} size={size} />
+  const kubai = look === 'minimal' || KUBAI_PICKER_ICON[kind] === undefined ? null : <KubaiLogo kind={kind} size={size} />
   if (kind === 'whale') return <>{kubai}<span className="dsh_ref_lucide_alt" style={{ display: 'inline-flex' }}><ProviderLogo provider="deepseek" size={size} /></span></>
   if (kind === 'lock') return <>{kubai}<svg className="dsh_ref_lucide_alt" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/><path d="M8 10v1.5"/></svg></>
   const nodes = PICKER_ICON_NODES[kind] ?? PICKER_ICON_NODES.agent

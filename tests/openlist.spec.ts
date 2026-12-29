@@ -624,6 +624,11 @@ describe('OpenList host controls', () => {
   })
   it('fails closed if credential permissions cannot be secured', async () => {
     await expect(writeOpenListCredentials({ endpoint: 'http://localhost:5244', token: 'secret' }, '/data/credentials.json', { mkdir: async () => undefined, writeFile: async () => undefined, chmod: async () => { throw new Error('chmod') }, securePermissions: async () => { throw new Error('acl') } })).rejects.toThrow(/Could not secure/)
+    const removed: string[] = []
+    let calls = 0
+    const failsOnFile = async () => { if (++calls > 1) throw new Error('acl') }
+    await expect(writeOpenListCredentials({ endpoint: 'http://localhost:5244', token: 'secret' }, '/data/credentials.json', { mkdir: async () => undefined, writeFile: async () => undefined, chmod: failsOnFile, securePermissions: failsOnFile, unlink: async path => { removed.push(String(path)) } })).rejects.toThrow(/Could not secure/)
+    expect(removed).toEqual([expect.stringContaining('.credentials-')])
   })
   it('rejects malformed existing config and leaves it unreplaced', async () => {
     const writes = vi.fn(async () => undefined)

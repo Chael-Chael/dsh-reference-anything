@@ -193,10 +193,11 @@ describe('native @ sources', () => {
 
   it('shows three rows per group with an empty search and six with one, unless another number is stored', async () => {
     const rows = Array.from({ length: 9 }, (_, index) => ({ name: `skill${index}`, description: 'x' }))
-    const shown = async (limit: number, query: string) => (await createSkillSource(async () => rows as never, undefined, options({ limit })).candidates(session, request(query)))
+    const shown = async (limit: number, query: string, exactRows = false) => (await createSkillSource(async () => rows as never, undefined, options({ limit, exactRows })).candidates(session, request(query)))
       .filter(row => row.name.startsWith('skill')).length
     expect(await shown(6, '')).toBe(3)
     expect(await shown(6, 'skill')).toBe(6)
+    expect(await shown(6, '', true)).toBe(6)
     expect(await shown(5, '')).toBe(5)
     expect(await shown(5, 'skill')).toBe(5)
   })

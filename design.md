@@ -83,7 +83,11 @@ UI 文本使用 `--dsw-font-family`。代码、路径和 entry id 使用 `--ds-f
 | Preference row in a settings card | min `68px`; `12px 0`; grid `1fr 144px`, column gap `24px` | — |
 | Collapsible project card header | min `72px`; `14px 16px`; gap `12px` | `20px` (card) |
 | Source card | main `16px`, mark `44px`; foot min `68px`, `16px` | `20px` |
-| Picker list row | `12px 16px`; `36px` drag + `20px icon / text / 36px switch / 36px expand` | `20px` (list) |
+| Menu settings | 设置页就是 @ 菜单：分组标题行 `28px`（拖动柄、名称、内置/外部插件标记、选项、×），示例行 `30px`；左列 `16px` 放拖动柄和图标，名称统一从 `36px` 开始，× 在最右；不在菜单里的来源是下方虚线标签 | `20px` |
+| Menu settings footer | 图标风格、颜色、每组条数（`− 数字 +`，数字可直接输入 1–50，留空为全部）；高 `47px`，菜单超过一屏时吸在底部，窄屏换行 | — |
+| Agent tile | `36px` 方块放 logo，亮为开启、虚线为关闭，出错加 `8px` 红点；下方一行写指针所在 Agent 的名称和对话数 | `12px` |
+| Drag hint | 手写字加箭头（`handwriting.ts` 矢量轮廓），菜单右上方，箭头落在第一组空白处；用户拖过一次后不再出现 | — |
+| Source details | 在所属分组内展开，`bg-module-platform` 底，左右内缩 `8px` | `12px` |
 | Switch | `36 × 20px` track, `16px` thumb | `999px` / `50%` |
 | Health marker | `32px` circle | `50%` |
 | @ menu surface | max height `400px`; padding `4px` | `16px` |

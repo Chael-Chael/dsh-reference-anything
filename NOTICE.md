@@ -109,3 +109,7 @@ Copyright (c) 2026 Kubai087 and the Kubai Icons contributors
 ## BoardUI
 
 `RimLight` in `src/client/components.tsx` ports the light band of the BoardUI `composer-loader` component (MIT, https://github.com/mertcanesmergul/boardui), used on the Settings "next source" card.
+
+## Handwritten hint in the settings page
+
+`src/client/handwriting.ts` contains outlines of a few characters from Long Cang (Copyright 2018 The Long Cang Project Authors, https://github.com/googlefonts/longcang) and Caveat (Copyright 2014 The Caveat Project Authors, https://github.com/googlefonts/caveat), both under the SIL Open Font License 1.1: https://openfontlicense.org

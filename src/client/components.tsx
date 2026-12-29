@@ -4,21 +4,21 @@ import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
-import Sortable from 'sortablejs'
-import { defaultGroupSettings, defaultPickerSettings, pickerSourceSchema, type ChatProvider, type LocalAgent, type PickerSettings, type PickerSource, type PickerSourceSettings, type SettingsRecord } from '../wire.ts'
+import { DEFAULT_PICKER_LIMIT, DRIVE_STORE_UNREADABLE, defaultGroupSettings, defaultPickerSettings, pickerSourceSchema, type ChatProvider, type LocalAgent, type PickerSettings, type PickerSource, type PickerSourceSettings, type SettingsRecord } from '../wire.ts'
 import { syncProgressFraction, type AgentStats, type BrowsePage, type BrowserProfile, type Health, type OpenListDriver, type OpenListMount, type OpenListStatus, type PackageUpdateStatus, type ProviderStats, type StorageStats, type SyncStatus } from './remote.ts'
 import { PickerSourceLogo } from './provider-icons.tsx'
 import type { SetupStage } from './health.ts'
-import { MenuPreview } from './menu-preview.tsx'
-import { AdvancedSettings, IconColors } from './settings-advanced.tsx'
+import { AdvancedSettings } from './settings-advanced.tsx'
 import { ConnectionProblems } from './settings-connection.tsx'
-import { DshMenuSelect, DshSwitch, PROVIDERS, PROVIDER_LABEL, SettingsDisclosure, type T } from './settings-controls.tsx'
+import { REFERENCE_ANYTHING_LOGO } from './logo.ts'
+import { MenuSettings, storedRows } from './menu-settings.tsx'
+import { ActionMenu, DshMenuSelect, DshSwitch, PROVIDERS, PROVIDER_LABEL, type T } from './settings-controls.tsx'
 import { AgentRows, PlatformRows, listedAgents } from './settings-sources.tsx'
 import { HOST_GROUPS, hostSourceLoaded } from './source-registry.ts'
 
 /** Current query/filter/page of the "Manage synced conversations" list, plus its last fetched page. */
 export interface BrowseState { query: string; provider?: ChatProvider; offset: number; page?: BrowsePage }
-export interface SettingsSnapshot { loadedSources?: readonly string[]; chatImport?: ChatImportCompatibility; chatImportError?: string; settings: SettingsRecord; health?: Health; update?: PackageUpdateStatus; profiles?: readonly BrowserProfile[]; stats?: readonly ProviderStats[]; agentStats?: readonly AgentStats[]; storage?: StorageStats; sync?: SyncStatus; openList?: OpenListStatus; openListDrivers?: readonly OpenListDriver[]; openListMounts?: readonly OpenListMount[]; error?: string; notice?: string; loading?: boolean; browse?: BrowseState; setupStep?: SetupStage }
+export interface SettingsSnapshot { loadedSources?: readonly string[]; chatImport?: ChatImportCompatibility; chatImportError?: string; settings: SettingsRecord; health?: Health; update?: PackageUpdateStatus; profiles?: readonly BrowserProfile[]; stats?: readonly ProviderStats[]; agentStats?: readonly AgentStats[]; storage?: StorageStats; sync?: SyncStatus; openList?: OpenListStatus; openListDrivers?: readonly OpenListDriver[]; openListMounts?: readonly OpenListMount[]; /** Shown on the drive row only. */ openListError?: string; error?: string; notice?: string; loading?: boolean; browse?: BrowseState; setupStep?: SetupStage }
 export interface SettingsInjected {
   hooks: { scope: ObservableSnapshot<SettingsSnapshot> }
   save(value: SettingsRecord): Promise<boolean | void>
@@ -27,6 +27,8 @@ export interface SettingsInjected {
   cancel(): Promise<void>
   refresh(): Promise<void>
   refreshOpenList?(polling?: boolean): Promise<void>
+  /** Drop the shown drive failure and ask again. */
+  retryOpenList?(): Promise<void>
   quickRefreshOnOpen?(): Promise<void>
   setupAll(extensionPageOpened: boolean): Promise<void>
   discoverOpenCli(): Promise<void>
@@ -104,7 +106,7 @@ function RimLight({ speed = 4.5, arc = 120, line = 2.5, bloom = 16 }: { speed?: 
   </span>
 }
 
-type SettingsProps = Omit<PropsRuntime<'settings.section'>, 'useSessionPendingInteraction' | 'useSessions'> & InjectFace<SettingsInjected> & { t: T; releaseIntro?: ReactNode }
+type SettingsProps = Omit<PropsRuntime<'settings.section'>, 'useSessionPendingInteraction' | 'useSessions'> & InjectFace<SettingsInjected> & { t: T; /** Wraps the help menu, which opens the introduction of this version. */ releaseIntro?(trigger: (open: (() => void) | undefined) => ReactNode): ReactNode }
 /** Keystrokes to ride out before a typed filter re-queries the Host. */
 const SEARCH_DEBOUNCE_MS = 300
 /** Rows fetched per page in the "Manage synced conversations" list. */
@@ -118,9 +120,8 @@ export const PAGE_SIZE = 20
  */
 const STATS_POLL_MS = 30_000
 const SOURCE_KEYS = { commands: 'source.commands', skills: 'source.skills', files: 'source.files', sessions: 'source.sessions', agents: 'source.agents', conversations: 'source.conversations', drives: 'source.drives', plugins: 'source.plugins' } as const
-const SOURCE_LOGO = { commands: 'command', skills: 'skill', files: 'file', sessions: 'session', agents: 'agent', conversations: 'globe', drives: 'drive', plugins: 'plugin' } as const
 const GITHUB_REPOSITORY_URL = 'https://github.com/Chael-Chael/dsh-reference-anything'
-export function ConversationSettings({ useScope, save, sync, tokenConnect, cancel, refresh, refreshOpenList = async () => undefined, quickRefreshOnOpen, setupAll, discoverOpenCli, installOpenCli, useProfile, install, restartDaemon, checkUpdate, installUpdate, refreshChatImport, upgradeChatImport, browse, deleteConversation, clearProvider, clearRemoteMissing, clearOldAccounts, refreshStats, openListInstall = async () => undefined, openListUpgrade = async () => undefined, openListConnectExternal = async () => undefined, openListDisconnect = async () => undefined, openListCreateMount = async () => undefined, openListDisableMount = async () => undefined, openListRemoveMount = async () => undefined, openListReindex = async () => ({ supported: false }), pickCloudDriveDownloadDirectory, pickAgentDirectory, openCloudDriveDownloadDirectory, setGroupPlugin, registeredGroups, writeSource, openGuide, close, releaseIntro, t }: SettingsProps) {
+export function ConversationSettings({ useScope, save, sync, tokenConnect, cancel, refresh, refreshOpenList = async () => undefined, retryOpenList, quickRefreshOnOpen, setupAll, discoverOpenCli, installOpenCli, useProfile, install, restartDaemon, checkUpdate, installUpdate, refreshChatImport, upgradeChatImport, browse, deleteConversation, clearProvider, clearRemoteMissing, clearOldAccounts, refreshStats, openListInstall = async () => undefined, openListUpgrade = async () => undefined, openListConnectExternal = async () => undefined, openListDisconnect = async () => undefined, openListCreateMount = async () => undefined, openListDisableMount = async () => undefined, openListRemoveMount = async () => undefined, openListReindex = async () => ({ supported: false }), pickCloudDriveDownloadDirectory, pickAgentDirectory, openCloudDriveDownloadDirectory, setGroupPlugin, registeredGroups, writeSource, openGuide, close, releaseIntro, t }: SettingsProps) {
   const state = useScope(value => value)
   const settings = state.settings
   const picker = settings.picker ?? defaultPickerSettings()
@@ -145,13 +146,7 @@ export function ConversationSettings({ useScope, save, sync, tokenConnect, cance
   const [busyAction, setBusyAction] = useState<string>()
   const [showReleaseNotes, setShowReleaseNotes] = useState(false)
   const busyActionRef = useRef(false)
-  const [open, setOpen] = useState<Readonly<Record<string, boolean>>>({})
-  const toggle = (id: string) => { setOpen(current => ({ ...current, [id]: !current[id] })) }
-  const [draggingPicker, setDraggingPicker] = useState<string | undefined>()
-  const [hoveredPicker, setHoveredPicker] = useState<string>()
-  const [focusedPicker, setFocusedPicker] = useState<string>()
-  const pickerListRef = useRef<HTMLDivElement>(null)
-  const refocus = useRef<string>()
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const automaticQuickRefresh = useRef(quickRefreshOnOpen)
   useLayoutEffect(() => {
     let frame = 0
@@ -223,49 +218,16 @@ export function ConversationSettings({ useScope, save, sync, tokenConnect, cance
     patchPicker(id, { enabled: value })
   }
   const ordered = [...groupRows].sort((a, b) => groupSettings(a.id).order - groupSettings(b.id).order)
-  const reorderPicker = (order: readonly string[]) => {
-    const current = ordered.map(row => row.id)
-    const ids = [...order, ...current.filter(id => !order.includes(id))]
-    if (ids.length !== current.length || ids.every((id, index) => id === current[index])) return
-    savePicker(ids.reduce((next, id, index) => withGroup(next, id, { order: index }), picker))
+  const patchGroups = (ids: readonly string[], patch: (index: number) => Partial<PickerSourceSettings>, base = picker) => { savePicker(ids.reduce((next, id, index) => withGroup(next, id, patch(index)), base)) }
+  const listed = listedAgents(state.agentStats, settings.agentDirectories)
+  /** Before the first scan nothing is listed yet; the samples then stand for the chosen Agents. */
+  const menuAgents = state.agentStats ? listed.filter(agent => settings.enabledAgents.includes(agent)) : settings.enabledAgents
+  const chatCount = (agent: LocalAgent) => state.agentStats?.find(row => row.agent === agent)?.conversations ?? 0
+  const summaries: Readonly<Record<string, string>> = {
+    agents: state.agentStats ? t('page.agentCount', { count: menuAgents.length }) : t('page.options'),
+    conversations: settings.enabledProviders.length ? t('page.platformCount', { count: settings.enabledProviders.length }) : t('page.platformNone'),
+    drives: !state.openListMounts ? t('page.options') : state.openListMounts.length ? t('page.driveCount', { count: state.openListMounts.length }) : t('page.driveNone'),
   }
-  const moveRow = (id: string, step: -1 | 1) => {
-    const ids = ordered.map(row => row.id)
-    const from = ids.indexOf(id)
-    if (from + step < 0 || from + step >= ids.length) return
-    ids.splice(from + step, 0, ...ids.splice(from, 1))
-    refocus.current = id
-    reorderPicker(ids)
-  }
-  // Moving the row in the document takes the focus away from its handle.
-  useEffect(() => {
-    if (!refocus.current) return
-    const row = Array.from(pickerListRef.current?.children ?? []).find(item => item.getAttribute('data-picker-id') === refocus.current)
-    refocus.current = undefined
-    row?.querySelector<HTMLElement>('.dsh_ref_picker_drag_handle')?.focus()
-  }, [settings.picker])
-  useEffect(() => {
-    const list = pickerListRef.current
-    if (!list) return
-    const sortable = Sortable.create(list, {
-      animation: 220,
-      easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
-      handle: '.dsh_ref_picker_drag_handle',
-      // The locked "write a source" row stays last.
-      draggable: '.dsh_ref_picker_row:not(.dsh_ref_locked_source)',
-      ghostClass: 'dsh_ref_picker_row_is_ghost',
-      onStart: event => { setDraggingPicker(event.item.dataset.pickerId) },
-      onEnd: event => {
-        const order = Array.from(event.to.children)
-          .map(item => item.getAttribute('data-picker-id'))
-          .filter((id): id is string => groupRows.some(source => source.id === id))
-        reorderPicker(order)
-        setDraggingPicker(undefined)
-      },
-    })
-    return () => { sortable.destroy() }
-  }, [picker])
-
   /** What a source shows when it is opened. Rendered only then, so a closed source asks the Host for nothing. */
   const details: Readonly<Record<string, () => ReactNode>> = {
     agents: () => <AgentRows state={state} onEnabled={setAgentEnabled} onPickDirectory={pickAgentDirectory} installing={busyAction === 'chat-import-upgrade'} install={upgradeChatImport && (() => { runAction('chat-import-upgrade', upgradeChatImport) })} recheck={refreshChatImport && (() => { runAction('chat-import-check', refreshChatImport) })} t={t} />,
@@ -277,14 +239,18 @@ export function ConversationSettings({ useScope, save, sync, tokenConnect, cance
   const update = state.update
   const notesButton = update?.releaseNotes && <Button type="button" aria-expanded={showReleaseNotes} onClick={() => { setShowReleaseNotes(value => !value) }}>{t(showReleaseNotes ? 'settings.hideReleaseNotes' : 'settings.showReleaseNotes')}</Button>
   const notes = showReleaseNotes && update?.releaseNotes && <div className="dsh_ref_update_notes"><div className="dsh_ref_update_markdown"><ReactMarkdown disallowedElements={['img']} components={{ a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" /> }}>{update.releaseNotes}</ReactMarkdown></div>{update.releaseUrl && <a href={update.releaseUrl} target="_blank" rel="noreferrer">{t('settings.fullReleaseNotes')}</a>}</div>
+  const helpMenu = (openIntro: (() => void) | undefined) => {
+    const items = [
+      ...(!update?.updateAvailable && update?.releaseNotes ? [{ id: 'notes', label: t(showReleaseNotes ? 'settings.hideReleaseNotes' : 'settings.showReleaseNotes'), run: () => { setShowReleaseNotes(value => !value) } }] : []),
+      ...(openIntro ? [{ id: 'intro', label: t('settings.showReleaseIntro'), run: openIntro }] : []),
+      ...(openGuide ? [{ id: 'guide', label: t('page.guide'), run: openGuide }] : []),
+    ]
+    return items.length > 0 && <ActionMenu label={<>{t('page.help')}<span className="dsh_ref_collapsible_chevron" aria-hidden="true" /></>} items={items.map(({ id, label }) => ({ id, label }))} onSelect={id => { items.find(item => item.id === id)?.run() }} />
+  }
   return <section className="dsh_ref_settings">
     <div className="dsh_ref_notice_layer">{state.notice && <div className="dsh_ref_notice" role="status">{state.notice}</div>}</div>
     <header className="dsh_ref_header">
-      <span className="dsh_ref_preview_caption">{t('preview.title')}</span>
-      <div className="dsh_ref_icon_options">
-        {picker.iconStyle === 'vivid' && <IconColors picker={picker} onChange={patch => { savePicker({ ...picker, ...patch }) }} t={t} />}
-        <label className="dsh_ref_line_control">Kubai Icons<DshSwitch label="Kubai Icons" checked={picker.iconStyle === 'vivid'} onChange={on => { savePicker({ ...picker, iconStyle: on ? 'vivid' : 'minimal' }) }} /></label>
-      </div>
+    <div className="dsh_ref_header_brand"><img src={REFERENCE_ANYTHING_LOGO} alt="" /><h2>{t('settings.title')}</h2></div>
     </header>
     {update?.updateAvailable && <section className="dsh_ref_update_bar is_available" aria-label={t('settings.updateTitle')}>
       <strong>{t('settings.updateAvailable', { version: update.latestVersion })}</strong>
@@ -293,36 +259,29 @@ export function ConversationSettings({ useScope, save, sync, tokenConnect, cance
       }}>{busyAction === 'package-update' ? t('settings.updating') : t('settings.updateNow', { version: update.latestVersion })}</Button></div>
       {notes}
     </section>}
-    <MenuPreview groups={ordered.map(row => ({ ...row, ...groupSettings(row.id), enabled: groupOn(row.id) }))} settings={settings} displayMode={picker.displayMode} active={draggingPicker ?? hoveredPicker ?? focusedPicker} t={t} />
     <div className="dsh_ref_workspace">
       {state.error && <div className="dsh_ref_error" role="alert"><strong>{t('settings.actionFailed')}</strong><span>{state.error}</span></div>}
-      <div className="dsh_ref_picker_list" ref={pickerListRef}>{ordered.map(row => {
-        const pending = pendingGroups[row.id]
-        const detail = details[row.id] && sourceLoaded(row.id) ? details[row.id] : undefined
-        const expanded = detail !== undefined && Boolean(open[row.id])
-        return <div className={`dsh_ref_picker_row${draggingPicker === row.id ? ' is_dragging' : ''}`} data-picker-id={row.id} key={row.id} onPointerEnter={() => { setHoveredPicker(row.id) }} onPointerLeave={() => { setHoveredPicker(undefined) }} onFocus={() => { setFocusedPicker(row.id) }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedPicker(undefined) }}>
-          <div className="dsh_ref_picker_order"><button className="dsh_ref_picker_drag_handle" type="button" aria-label={t('page.reorder', { item: row.label })} onKeyDown={event => {
-            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-            event.preventDefault()
-            moveRow(row.id, event.key === 'ArrowUp' ? -1 : 1)
-          }}><span aria-hidden="true">⠿</span></button></div>
-          <label data-kubai-trigger="" className={`dsh_ref_picker_toggle${pending !== undefined ? ' is_pending' : ''}`} aria-busy={pending !== undefined}><PickerSourceLogo kind={row.builtin ? SOURCE_LOGO[row.builtin] : 'plugin'} /><span><b>{row.label}{HOST_GROUPS[row.id] ? <em className="dsh_ref_source_badge" title={t('settings.pluginBadgeTitle', { row: HOST_GROUPS[row.id]!.row })}>{t('settings.pluginBadge')}</em> : !row.builtin && <em className="dsh_ref_source_badge is_external" title={t('settings.pluginBadgeThirdParty')}>{t('settings.externalBadge')}</em>}</b>{pending !== undefined && <small role="status">{t(pending ? 'settings.sourceEnabling' : 'settings.sourceDisabling')}</small>}</span><DshSwitch checked={groupOn(row.id)} disabled={pending !== undefined} label={row.label} onChange={value => { void setGroupOn(row.id, value) }} />{detail && <Button className="dsh_ref_picker_expand" type="button" aria-label={t('page.details', { item: row.label })} aria-expanded={expanded} aria-controls={`dsh-ref-details-${row.id}`} onClick={() => { toggle(row.id) }}><span className="dsh_ref_collapsible_chevron" aria-hidden="true"/></Button>}</label>
-          {expanded && <div className={`dsh_ref_picker_details${pending === false ? ' is_source_pending' : ''}`} id={`dsh-ref-details-${row.id}`}>{detail()}</div>}
-        </div>
-      })}
-      {writeSource && <div data-kubai-trigger="" className="dsh_ref_picker_row dsh_ref_locked_source"><RimLight /><div className="dsh_ref_picker_order" aria-hidden="true"><PickerSourceLogo kind="whale" size={16} /></div><div className="dsh_ref_picker_toggle"><span><b>{t('settings.writeSourceTitle')}<em className="dsh_ref_source_badge dsh_ref_locked_badge">{t('settings.lockedBadge')}</em></b><small>{t('settings.writeSourceDetail')}</small></span><Button type="button" onClick={() => { writeSource(); close?.() }}>{t('settings.writeSourceTry')}</Button></div></div>}</div>
-      <SettingsDisclosure className="dsh_ref_advanced" title={t('page.advanced')} open={Boolean(open.advanced)} onToggle={() => { toggle('advanced') }}>
-        {open.advanced && <AdvancedSettings state={state} picker={picker} groups={ordered.map(row => ({ ...row, shortcut: groupSettings(row.id).shortcut }))} agents={listedAgents(state.agentStats, settings.agentDirectories)} sourceOn={groupOn} save={save} patchGroup={patchPicker} refresh={refresh} pickDownloadDirectory={pickCloudDriveDownloadDirectory} openDownloadDirectory={openCloudDriveDownloadDirectory} t={t} />}
-      </SettingsDisclosure>
+      <MenuSettings groups={ordered.map(row => {
+        const { limit, maxCandidates } = groupSettings(row.id)
+        const render = details[row.id]
+        return { ...row, limit, maxCandidates, on: groupOn(row.id), pending: pendingGroups[row.id], plugin: HOST_GROUPS[row.id]?.row, ...(render && sourceLoaded(row.id) ? { details: { summary: summaries[row.id]!, render } } : {}), ...(row.id === 'drives' && state.openListError ? { error: { text: state.openListError.includes(DRIVE_STORE_UNREADABLE) ? t('cloud.folderUnreadable') : state.openListError, ...(retryOpenList ? { retry: () => { void retryOpenList() } } : {}) } } : {}) }
+      })} picker={picker} agents={[...menuAgents].sort((a, b) => chatCount(b) - chatCount(a))} providers={settings.enabledProviders}
+        onOrder={ids => { patchGroups(ids, order => ({ order })) }} onToggle={(id, on) => { void setGroupOn(id, on) }} onLook={patch => { savePicker({ ...picker, ...patch }) }}
+        onRows={rows => { patchGroups(ordered.map(row => row.id), () => storedRows(rows), { ...picker, displayMode: 'collapse', exactRows: rows === DEFAULT_PICKER_LIMIT }) }} t={t} />
+      {writeSource && <div data-kubai-trigger="" className="dsh_ref_locked_source"><RimLight /><div className="dsh_ref_picker_toggle"><PickerSourceLogo kind="whale" /><span><b>{t('settings.writeSourceTitle')}<em className="dsh_ref_source_badge dsh_ref_locked_badge">{t('settings.lockedBadge')}</em></b><small>{t('settings.writeSourceDetail')}</small></span><Button type="button" onClick={() => { writeSource(); close?.() }}>{t('settings.writeSourceTry')}</Button></div></div>}
+      <div className="dsh_ref_more"><button type="button" aria-expanded={showAdvanced} aria-controls="dsh-ref-advanced" onClick={() => { setShowAdvanced(value => !value) }}>{t('page.advanced')}<small>{t('page.advancedHint')}</small><span className="dsh_ref_collapsible_chevron" aria-hidden="true" /></button>
+        {showAdvanced && <div className="dsh_ref_advanced" id="dsh-ref-advanced">
+          <AdvancedSettings state={state} picker={picker} groups={ordered.map(row => ({ ...row, shortcut: groupSettings(row.id).shortcut }))} agents={listed} sourceOn={groupOn} save={save} patchGroup={patchPicker} refresh={refresh} pickDownloadDirectory={pickCloudDriveDownloadDirectory} openDownloadDirectory={openCloudDriveDownloadDirectory} t={t} />
+        </div>}
+      </div>
     </div>
     <footer className="dsh_ref_footer">
       {update?.currentVersion && <span>v{update.currentVersion}</span>}
       <Button type="button" disabled={Boolean(busyAction)} onClick={() => { runAction('update-check', checkUpdate) }}>{busyAction === 'update-check' ? t('settings.checkingUpdate') : t('settings.checkUpdate')}</Button>
       {update?.error && <small className="dsh_ref_line_error" role="status" title={update.error}>{t('settings.updateCheckFailed')}</small>}
-      {!update?.updateAvailable && notesButton}
-      {releaseIntro}
-      {openGuide && <Button type="button" onClick={openGuide}>{t('page.guide')}</Button>}
+      <i />
       <a className="dsh_ref_button is_github" href={GITHUB_REPOSITORY_URL} target="_blank" rel="noreferrer">{t('settings.github')}</a>
+      {releaseIntro ? releaseIntro(helpMenu) : helpMenu(undefined)}
     </footer>
     {!update?.updateAvailable && notes}
   </section>
