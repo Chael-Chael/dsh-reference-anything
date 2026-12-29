@@ -224,3 +224,5 @@
 - **设置新增字段后要重启 Host 再验收**：客户端会热更新，Host 仍用启动时的 schema，新字段会被静默丢弃，页面却提示“设置已保存”。2026-12-29 的 `exactRows` 就是这样：输入 6 显示 3，重启后正常。
 
 - **升级 OpenCLI 必须真实安装一次适配器**：2.2.0 删除了 `plugin` 命令，但单元测试用假可执行文件，照样全绿。用 `OPENCLI_CONFIG_DIR` 指向临时目录跑随包 OpenCLI，不碰用户的 `~/.opencli`。证据：`tests/opencli-adapter-install.spec.ts`。
+
+- **构建命令接 `| tail` 会吞掉失败**：2026-12-29 功能卡引用的 GIF 还没录，构建其实报错，但 `npm run build | tail && prepare` 照样往下走，用旧产物录了演示。要先 `set -o pipefail`，或把输出写进文件再看退出码。先放好 GIF 再构建。

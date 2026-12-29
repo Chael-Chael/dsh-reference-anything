@@ -14,6 +14,7 @@ const font=readFileSync(join(root,'scripts/feature-demos/vendor/SourceHanSansSC-
 const browser=await chromium.launch({channel:'msedge',headless:true})
 const names={'folders':'目录浏览与引用','agent-import':'会话引用与导入','chat-import-upgrade':'升级 Chat Import','local-plugins':'本地插件引用','shortcuts':'自定义与共享快捷词','local-references':'跨来源会话只读引用'}
 names['new-local-sources']='四种新增来源的只读引用'
+names['settings-menu']='在设置页直接调整 @ 菜单'
 const ids=process.argv.slice(2).length?process.argv.slice(2):Object.keys(names)
 const results=[]
 let activePage
@@ -27,10 +28,12 @@ try{for(const id of ids){
  page.setDefaultTimeout(20000)
  await page.goto(url)
  const previewNotice=page.getByRole('button',{name:'继续',exact:true})
- try{await previewNotice.waitFor({timeout:3000});await previewNotice.click()}catch{}
+ try{await previewNotice.waitFor({timeout:10000});await previewNotice.click()}catch{}
  const onboarding=page.getByRole('dialog',{name:'开始使用',exact:true})
  await onboarding.waitFor({state:'visible',timeout:5000}).catch(()=>{})
  if(await onboarding.isVisible())await onboarding.getByRole('button',{name:'关闭',exact:true}).click()
+ const guide=page.locator('.dsh_ref_first_run_skip')
+ try{await guide.waitFor({timeout:4000});await guide.click()}catch{}
  const editor=page.locator('[contenteditable="true"]').first()
  await editor.waitFor()
  await page.addStyleTag({content:`@font-face{font-family:DemoSourceHan;src:url(data:font/otf;base64,${font})}body,button,input,textarea,[contenteditable],body *{font-family:DemoSourceHan,sans-serif!important}#demo-key{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#fff;box-shadow:0 3px 14px #0002;border:1px solid #d6d9e0;border-bottom-width:3px;border-radius:9px;padding:12px 26px;z-index:2147483647;font-size:24px;display:flex;align-items:center;gap:18px;white-space:nowrap;opacity:0;transition:opacity .15s;pointer-events:none}#demo-key kbd{font-size:32px;font-weight:700;line-height:1.2;padding:5px 12px;border:1px solid #cdd2df;border-bottom:3px solid #b5bdce;border-radius:7px;background:#f2f4fa;color:#284cda}#demo-pointer{position:fixed;left:0;top:0;width:25px;height:32px;z-index:2147483647;pointer-events:none;filter:drop-shadow(0 2px 2px #0003)}.demo-ring{position:fixed;width:38px;height:38px;margin:-19px;border:2px solid #4d6bfe;border-radius:50%;pointer-events:none;z-index:2147483646;animation:demo-pulse .55s ease-out forwards}@keyframes demo-pulse{from{transform:scale(.4);opacity:1}to{transform:scale(1.5);opacity:0}}`})
@@ -40,8 +43,8 @@ try{for(const id of ids){
  async function click(locator){await locator.scrollIntoViewIfNeeded();const b=await locator.boundingBox();assert(b);await page.mouse.move(b.x+b.width*.45,b.y+b.height/2,{steps:24});await pause(250);await locator.click();await pause(500)}
  async function type(text){await editor.pressSequentially(text,{delay:105});await pause(850)}
  async function key(value){await editor.press(value);await pause(350);const hint=page.locator('#demo-key');assert((await hint.innerText()).includes(value));assert(Number.parseFloat(await hint.locator('kbd').evaluate(el=>getComputedStyle(el).fontSize))>=32);await page.screenshot({path:join(output,id+'-'+value+'.png')});await pause(1350)}
- async function settings(){await click(page.getByRole('button',{name:'设置',exact:true}));await click(page.getByRole('button',{name:'引用万物',exact:true}))}
- const start=(Date.now()-epoch)/1000
+ async function settings(){await click(page.getByRole('button',{name:'账号菜单'}));await click(page.getByRole('menuitem',{name:/^设置/}));await click(page.getByRole('dialog').getByRole('button',{name:'引用万物',exact:true}))}
+ let start=(Date.now()-epoch)/1000
  await pause(650)
  if(id==='folders'){
   await click(editor);await type('@file:docs');await page.getByRole('option').filter({hasText:'docs'}).first().waitFor()
@@ -78,6 +81,25 @@ try{for(const id of ids){
    await editor.press('ControlOrMeta+A');await editor.press('Backspace')
   }
   await type('引用本地历史，不导入会话。');await pause(1000)
+ }else if(id==='settings-menu'){
+  await settings()
+  const notes=page.getByRole('button',{name:'关闭更新日志',exact:true})
+  try{await notes.waitFor({timeout:3000});await notes.click()}catch{}
+  start=(Date.now()-epoch)/1000
+  const menu=page.locator('.dsh_ref_at'),order=()=>menu.locator('[data-picker-id]').evaluateAll(items=>items.map(item=>item.dataset.pickerId))
+  await menu.waitFor();await pause(1500)
+  const before=await order(),head=menu.locator(`[data-picker-id="${before[1]}"] .dsh_ref_at_head`)
+  const from=await head.locator('b').boundingBox(),to=await menu.locator(`[data-picker-id="${before[0]}"] .dsh_ref_at_head b`).boundingBox()
+  assert(from&&to)
+  await page.mouse.move(from.x+20,from.y+from.height/2,{steps:20});await pause(300);await page.mouse.down();await page.mouse.move(to.x+20,to.y-4,{steps:35});await pause(400);await page.mouse.up();await pause(1500)
+  assert.equal((await order())[0],before[1],'dragging moves the group to the top')
+  await click(menu.locator('[data-picker-id="skills"] [data-part="toggle"]'));await pause(900)
+  assert(!(await order()).includes('skills'))
+  await click(menu.locator('[data-picker-add="skills"]'));await pause(900)
+  assert((await order()).includes('skills'))
+  const rows=menu.getByRole('textbox',{name:'每组显示几条'})
+  await click(rows);await rows.pressSequentially('2',{delay:130});await rows.press('Enter');await pause(1600)
+  assert.equal(await rows.inputValue(),'2')
  }else if(id==='shortcuts'){
   await settings()
   for(const [source,label,value] of [['agents','本地 Agent 对话','agent, work'],['conversations','网页端 AI 对话','chat, work']]){

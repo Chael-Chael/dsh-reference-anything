@@ -44,8 +44,8 @@
 - 🧩 DSH 命令与 Skills
 - 📁 工作区文件和文件夹
 - 💬 DSH 历史会话
-- 🖥️ **本地 Agent 对话**：内置 Claude Code、Codex、Cursor 等 33 种来源格式的扫描和只读解析能力，可通过 Chat Import 导入 DSH；真实验收覆盖范围另行记录。
-- ✨ **本插件新增：来自 ChatGPT、Claude、Gemini、DeepSeek、Grok 和 Kimi 这些网页端 Chatbot 的历史对话（重点）**
+- 🖥️ **本地 Agent 对话**：内置 Claude Code、Codex、Cursor 等 38 种来源格式的扫描和只读解析能力，可通过 Chat Import 导入 DSH；真实验收覆盖范围另行记录。
+- ✨ **本插件新增：来自 ChatGPT、Claude、Gemini、DeepSeek、Grok、Kimi、Qwen、千问和豆包这些网页端 Chatbot 的历史对话（重点）**
 - ☁️ **本插件新增：通过 OpenList 连接的云盘文件**
 - 🧩 **本插件新增：本机已安装和已配置的 DSH 插件，无需再频繁翻找目录**
 
@@ -53,7 +53,7 @@
 
 - 自定义展示分组：按需启用或隐藏 `Commands`、`Skills`、文件、DSH 会话、本地 Agent 对话、外部对话、网盘文件和本地插件，并调整分组顺序
 - 自定义快捷词：为来源分组、网页端 Provider、本地 Agent 和网盘挂载设置符合自己习惯的快捷词
-- 自定义展示数量：分别设置各组折叠时的条目数和候选数量上限
+- 自定义展示数量：设置每组默认显示几条
 - 两种浏览方式：使用逐组展开/折叠，或切换至 DSH 原生滚动列表
 - 图标和命令增强：通过类型图标和平台 Logo 区分不同引用来源
 
@@ -70,12 +70,18 @@
 
 输入 `@`，即可跨已启用的来源搜索并把选中的引用加入当前任务。不同来源仍保留各自的访问与加载方式：文件通过 DSH 受权限约束的工具读取，DSH 会话沿用原生 session-reference 协议，本地 Agent 对话直接从磁盘流式读取，网盘文件按窗口走网盘自身的 API 取回，外部对话正文则由 Agent 按需读取。
 
-**只有「外部对话」这一组**通过 OpenCLI 复用用户已登录的 AI 对话窗口来获取历史对话：默认仅在本地保存对话标题，正文由 Agent 按需获取远端内容；也可以切换至离线镜像模式，在本地保存最新的完整正文。**「本地 Agent 对话」不需要这一整套**——那些记录本来就是你自己磁盘上的文件，这一组直接读取，不开浏览器、不经过 OpenCLI、也不做任何镜像。
+**只有「外部对话」这一组**需要用到你在浏览器里的登录状态：ChatGPT、Claude、Gemini、Grok 通过 OpenCLI 复用已登录的窗口；DeepSeek、Kimi、Qwen、千问、豆包连接账号后，由插件在后台直接读取。默认仅在本地保存对话标题，正文由 Agent 按需获取远端内容；也可以切换至离线镜像模式，在本地保存最新的完整正文。**「本地 Agent 对话」不需要这一整套**——那些记录本来就是你自己磁盘上的文件，这一组直接读取，不开浏览器、不经过 OpenCLI、也不做任何镜像。
 
 > [!NOTE]
 > DSH 目前仍处于 Beta 阶段，其底层能力和接口可能随版本迭代而变化，本插件的功能与实现也会相应调整。受 DSH 当前部分限制的影响，现阶段的实现可能尚不完善；我们会持续跟进 DSH 的更新并逐步改进。具体限制和使用注意事项请参阅下方对应章节。
 
 ## 📰 新闻
+
+### v0.6.0
+
+![在设置页直接调整 @ 菜单：拖动排序、拿掉和加回分组、改每组条数；使用示例内容](./docs/release/0.6.0/demos/settings-menu.gif)
+
+设置页现在就是你的 `@` 菜单：拖动排序、点 × 拿掉、输入每组显示几条，改完立刻看到效果。首次安装有三步引导；写草稿时，输入框上方会推荐相关的历史对话。DeepSeek、Kimi 可以保存登录凭据后在后台读取，并新增 Qwen、千问、豆包网页对话。导入需要 Chat Import 0.27.3 或更新兼容版本。[发布说明与升级须知](./docs/release/0.6.0/README.md)。
 
 ### v0.5.2
 
@@ -96,7 +102,7 @@
 - **只当参考资料（按 `Enter`）**：直接引用该会话；
 - **接着往下聊（按 `Tab`）**：在弹出的菜单中选择**导入**并确认，就能把整段历史记录直接搬进 DSH，顺着之前的上下文继续对话！（如果觉得每次确认太麻烦，也可以在设置中关闭二次确认，一步到位）
 
-> 💡 **提示**：使用导入功能需安装并启用 `dsh-chat-import`（0.26.3 或更高兼容版本）。
+> 💡 **提示**：使用导入功能需安装并启用 `dsh-chat-import`（0.27.3 或更高兼容版本）。
 
 ![Enter 引用会话，Tab 打开操作菜单，确认后展示模拟导入的历史；使用虚构数据。](./docs/release/0.5.0/demos/agent-import.gif)
 
@@ -104,7 +110,7 @@
 
 如果提示 `dsh-chat-import` 版本太旧、用不了“对话导入”或“交接摘要”，不用自己再去后台找安装包手动更新了。
 
-直接在菜单里点击**升级提示**，即可一键完成更新（需升级至 0.26.3 或更高兼容版本）。升级后如果弹出重启提示，重启一下 DSH 即可生效。
+直接在菜单里点击**升级提示**，即可一键完成更新（需升级至 0.27.3 或更高兼容版本）。升级后如果弹出重启提示，重启一下 DSH 即可生效。
 
 ![在菜单中升级 dsh-chat-import，并在设置中查看模拟的重启提示。](./docs/release/0.5.0/demos/chat-import-upgrade.gif)
 
@@ -164,7 +170,7 @@
 
 ## 📦 安装
 
-当前版本为 **v0.5.2**，包声明的 DSH SDK 最低版本为 **`0.2.0-rc.2`**。
+当前版本为 **v0.6.0**，包声明的 DSH SDK 最低版本为 **`0.2.0-rc.2`**。
 
 ### 官方桌面端
 
@@ -192,18 +198,18 @@ dsh plugin --profile web add dshmarket
 dsh plugin --profile web add dsh-reference-anything
 ```
 
-安装入口提供的版本以对应渠道为准；本文描述 v0.5.2 功能。
+安装入口提供的版本以对应渠道为准；本文描述 v0.6.0 功能。
 
 ### 可选：连接网页 AI 对话
 
 仅网页对话需要此步骤。本地来源可直接使用；请先在浏览器登录所需平台。OpenCLI 随插件安装，适配器安装仍需要可用的 npm。
 
-安装 DSH 插件后，打开 DSH 的 `Settings → Reference Anything → 可用性检查`（如果尚未出现该设置项，请先重启 DSH），点击**「一键安装」**：它会使用随插件安装和升级的 OpenCLI 2.0.0 运行时依赖；随后安装插件包内附带的六个平台适配器，启动或刷新 Browser Bridge，并打开 OpenCLI Browser Bridge 扩展的 [Chrome Web Store 安装页](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk)。在商店页确认安装后，回到设置页点击「重新检查」；每个仍未通过的检查项旁都会显示对应的恢复操作。
+安装 DSH 插件后，打开 DSH 的 **设置 → 引用万物**（如果尚未出现，请先重启 DSH），在「网页端 AI 对话」一行点**「连接平台」**，选择平台后点击**「一键安装」**：它会使用随插件安装和升级的 OpenCLI 2.1.0；随后安装插件包内附带的六个平台适配器，启动或刷新 Browser Bridge，并打开 OpenCLI Browser Bridge 扩展的 [Chrome Web Store 安装页](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk)。在商店页确认安装后，回到设置页点击「重新检查」；每个仍未通过的检查项旁都会显示对应的恢复操作。
 
 如需使用自定义全局 OpenCLI，可手动安装，并在设置的 OpenCLI 可执行文件中填写其完整路径；默认 opencli 始终使用插件依赖：
 
 ```powershell
-npm install --global "@jackwener/opencli@2.0.0"
+npm install --global "@jackwener/opencli@2.1.0"
 opencli plugin install file:///C:/path/to/dsh-reference-anything/opencli-plugin
 opencli daemon restart
 ```
@@ -212,20 +218,20 @@ opencli daemon restart
 
 ## 🚀 使用
 
-Reference Anything 直接向 DSH 原生 `@` 菜单注册八个来源，不会引入一套割裂的搜索界面。设置中可以决定显示哪些分组、调整顺序、分别配置折叠条目数和候选硬上限，并选择插件的展开/折叠模式或 DSH 原生滚动列表。设置页还提供一键切换：可以只把可见 Picker 恢复为 DSH 官方文件/会话列表，而插件、同步服务、本地数据和模型侧工具继续运行；需要时可从同一位置重新启用 Reference Anything `@`。
+Reference Anything 直接向 DSH 原生 `@` 菜单注册八个来源，不会引入一套割裂的搜索界面。设置页就是一份 `@` 菜单：拖动分组调整顺序，点 × 拿掉，点底部的名称加回来；在底栏切换图标风格，输入每组显示几条，留空则全部显示。
 
 1. 在输入框键入 `@` 浏览来源，或输入关键词，例如 `@缓存设计`。
 2. 用鼠标选中条目，或用方向键选择后按 `Enter` 插入引用。工作区文件夹按 `Tab` 进入，按 `Enter` 引用。
 3. 写下任务并发送，例如：「参考这段 Codex 对话和这个项目目录，检查之前的方案是否已经实现。」
 
-需要网页对话时，先完成上方连接步骤，再到 **设置 → Reference Anything → 网页端 AI 对话同步设置** 选择平台、浏览器 Profile、保存方式和历史范围，开始同步。需要网盘时，在设置中连接 OpenList 并添加挂载。
+需要网页对话时，先完成上方连接步骤，再从 `@` 菜单或设置页开始同步；浏览器、保存方式和保留时间都在「网页端 AI 对话」这一行里。需要网盘时，在「网盘文件」一行点 **连接网盘**。
 
-默认使用“按需读取正文”模式：本地只保存标题索引，Agent 需要对话内容时才通过浏览器读取正文。若需要离线读取和正文检索，请选择“在本地保存完整正文”。插件会在加载时检查新版本；可在设置页查看更新日志，安装更新后重启 DSH 即可生效。
+默认使用“按需读取正文”模式：本地只保存标题索引，Agent 需要对话内容时才通过浏览器读取正文。若需要离线读取和正文检索，请打开“把网页对话的正文也存到本机”。插件会在加载时检查新版本；可在设置页查看更新日志，安装更新后重启 DSH 即可生效。
 
 功能介绍中的演示图片仅在当前卡片显示时从 GitHub 加载，需要网络连接；图片加载失败不影响阅读文字和翻页。
 
 > [!NOTE]
-DeepSeek 和 Kimi 支持在来源卡片点击 **连接账号**：首次通过 OpenCLI 读取已登录网页的 token，并使用固定版本 `@napi-rs/keyring@2.1.2` 存入系统密钥库。此后列表、正文和同源附件由 Host 后台读取，不需要浏览器持续开启。token 过期后点击 **重新连接**；**删除已存凭据** 会移除密钥库条目，保留历史索引。Windows 使用 Credential Manager，macOS 使用 Keychain，Linux 要求可用且已解锁的 Secret Service；不可用时明确失败，不降级为明文文件。系统密钥库不提供对同一用户下所有恶意程序的绝对隔离。
+> DeepSeek、Kimi、Qwen、千问和豆包需要点击 **连接账号**（DeepSeek、Kimi 也可以不连接，继续通过浏览器读取）：首次通过 OpenCLI 读取已登录网页的 token，并使用固定版本 `@napi-rs/keyring@2.1.2` 存入系统密钥库。此后列表、正文和同源附件由 Host 后台读取，不需要浏览器持续开启。token 过期后点击 **重新连接**；**删除已存凭据** 会移除密钥库条目，保留历史索引。Windows 使用 Credential Manager，macOS 使用 Keychain，Linux 要求可用且已解锁的 Secret Service；不可用时明确失败，不降级为明文文件。系统密钥库不提供对同一用户下所有恶意程序的绝对隔离。
 
 > 其他来源或尚未连接 token 的网页对话同步、读取正文时，OpenCLI 可能打开或复用浏览器窗口。请保持窗口可用，直到操作完成；同步速度取决于平台、记录数量和浏览器连接。
 
@@ -243,11 +249,11 @@ DeepSeek 和 Kimi 支持在来源卡片点击 **连接账号**：首次通过 Op
 | `@plugin:` | 查找本地 DSH 插件 |
 | `@command:` / `@skill:` | 选择命令 / Skill |
 
-在 **通用设置** 中可为分组、网页平台、本地 Agent 和网盘挂载设置快捷词。多个词用逗号分隔：文件分组设置为 `file,f` 后，可用 `@f:README`。同一个快捷词可分配给多个来源，也支持中文全角冒号 `：`。
+在设置页的 **高级** 中可为分组、网页平台、本地 Agent 和网盘挂载设置快捷词。多个词用逗号分隔：文件分组设置为 `file,f` 后，可用 `@f:README`。同一个快捷词可分配给多个来源，也支持中文全角冒号 `：`。
 
 ### 🧩 一个 `@` 菜单，多种来源
 
-`@` 菜单包含八个分组：`Commands`、`Skills`、`Files and folders`、`DSH sessions`、`Local agent conversations`、`External conversations`、`Cloud drive files`、`All local plugins`。网盘分组可逐层浏览通过 OpenList 连接的文件夹和受支持文件；当前仅提供只读访问，连接在设置页中管理。每组默认先显示 6 条，并可分别设置 1–50 的候选硬上限。在展开/折叠模式下，每次展开追加 5 条且菜单保持当前滚动位置，折叠则恢复到配置的紧凑条目数；外部对话的同步入口固定在分组最前面，同步开始、进行和完成时都会原位更新菜单与可见结果。可在 `Settings → Reference Anything → 通用设置` 中启用或关闭分组、调整顺序，并选择“展开/折叠”或“DSH 原生滚动”。
+`@` 菜单包含八个分组：`Commands`、`Skills`、`Files and folders`、`DSH sessions`、`Local agent conversations`、`External conversations`、`Cloud drive files`、`All local plugins`。网盘分组可逐层浏览通过 OpenList 连接的文件夹和受支持文件；当前仅提供只读访问，连接在设置页中管理。每组默认先显示 3 条，输入关键词后显示更多；可以在设置页改成 1–50 条或全部显示。点“再显示几项”会展开该分组，菜单保持当前滚动位置；外部对话的同步入口固定在分组最前面，同步开始、进行和完成时都会原位更新菜单与可见结果。分组的开关和顺序都在设置页里直接调整。
 
 #### ⌨️ @Commands — DSH 原生命令
 
@@ -280,15 +286,13 @@ DeepSeek 和 Kimi 支持在来源卡片点击 **连接账号**：首次通过 Op
 
 选中的会话使用 DSH 规范 `dsh-session:` mention 和原生 session 外观；快照准备与解析继续由 DSH 官方服务负责，而不是由本插件复制实现。
 
-内置 0.26.3 解析器新增 **oh-my-pi（`@omp:`）**，默认读取 `~/.omp/agent/sessions`；导入需要 Chat Import 0.26.3 或更新版本。
-
 #### 🖥️ @Local agent conversations — 本地 Agent 历史对话
 
 键入 `@agent:`，即可搜索并引用其他本地 Agent 工具保存的历史对话。
 
-新增 **Copilot VS Code（`@copilot-vscode:`）**、**Copilot CLI（`@copilot-cli:`）** 和 **豆包桌面版（`@doubao:`）**。豆包仅能引用本地已有缓存正文的对话；缺少的对话可先在豆包中打开后再刷新。
+v0.6.0 新增 **CodeBuddy Code（`@codebuddy:`）**、**CodeArts（`@codearts:`）**、**openCoWork（`@opencowork:`）**、**Cherry Studio（`@cherrystudio:`）** 和 **jcode（`@jcode:`）**；其中 Cherry Studio 和 jcode 默认关闭，需要在设置中打开。豆包桌面版（`@doubao:`）仅能引用本地已有缓存正文的对话；缺少的对话可先在豆包中打开后再刷新。
 
-全部 33 种来源使用内置的只读扫描器和解析器，代码来自 dsh-chat-import。扫描和引用无需安装 Chat Import。来源开关、附加目录和工作区范围继续生效；设置页显示来源目录、数量和扫描异常。Enter 插入引用，可恢复的图片通过 DSH 附件返回，查看图片需要支持视觉的模型。确认没有正文的会话会隐藏，读取异常的会话仍然保留。本地引用现在保存可读的来源、路径和会话 ID；旧版 URI 协议的本地引用需要重新选择。
+全部 38 种来源使用内置的只读扫描器和解析器，代码来自 dsh-chat-import。扫描和引用无需安装 Chat Import。来源开关、附加目录和工作区范围继续生效；设置页显示来源目录、数量和扫描异常。Enter 插入引用，可恢复的图片通过 DSH 附件返回，查看图片需要支持视觉的模型。确认没有正文的会话会隐藏，读取异常的会话仍然保留。本地引用现在保存可读的来源、路径和会话 ID；旧版 URI 协议的本地引用需要重新选择。
 
 发送本地引用时，插件在每条用户消息后附上一个聚合背景。模型通过唯一的 `reference` 工具读取本地会话：`source: "local"`，id 是可读的 `codex:2026/11/13/rollout-….jsonl`（`<agent>[@<扫描位置>]:<相对路径>[#<会话号>]`，不含用户名和绝对路径）。图片和工具调用记录是子项：先 list 该 id，再读取子项，图片用 `as: "image"`。
 
@@ -304,7 +308,7 @@ DeepSeek 和 Kimi 支持在来源卡片点击 **连接账号**：首次通过 Op
 
 <p align="center"><img src="./images/at-local-agents.png" alt="从 @ 菜单浏览本地其他 Agent 的历史会话" width="800" /></p>
 
-**支持的来源：** Claude Code、Codex、Cursor、Gemini CLI、Antigravity、Reasonix、opencode、mimocode、zcode、Grok Build、OpenClaw、Pi、Hermes、Kimi、Kilo Code、Qoder、ChatGPT 导出、WorkBuddy、Qwen Code、Continue、Cline、Goose、DSH 4、Zed、Crush、Teleagent、Trae Work、Vibe 和 DSH。
+**支持的来源：** Claude Code、Codex、Cursor、Gemini CLI、Antigravity、Reasonix、opencode、mimocode、zcode、Grok Build、OpenClaw、Pi、Hermes、Kimi、Kilo Code、Qoder、ChatGPT 导出、WorkBuddy、Qwen Code、Continue、Cline、Goose、DSH 4、Zed、Crush、Teleagent、Trae Work、Vibe、DSH、oh-my-pi、Copilot VS Code、Copilot CLI、豆包桌面版、CodeBuddy Code、CodeArts、openCoWork、Cherry Studio 和 jcode。
 
 **功能：**
 
@@ -318,19 +322,19 @@ DeepSeek 和 Kimi 支持在来源卡片点击 **连接账号**：首次通过 Op
 
 #### 🧩 @Local plugins — 本地已安装和已配置的插件
 
-输入 `@plugin:` 搜索插件。设置中还可只显示运行中的插件，或隐藏 DeepSeek 官方插件。在 **设置 → Reference Anything → 通用设置** 中，可用 **本地所有的插件** 开关立即显示或隐藏该分组，选择会自动保存。默认开启，折叠显示 6 条，候选上限为 50。
+输入 `@plugin:` 搜索插件。设置中还可只显示运行中的插件，或隐藏 DeepSeek 官方插件。在设置页点该分组的 × 可以拿掉它，选择会自动保存。默认开启。
 
 列表读取当前 DSH 加载器合成后的插件条目和生命周期状态，并补充 Profile 声明的插件包及带有 DSH bundle/client 元数据的已安装包，排除普通依赖。运行中、已停用和未运行表示宿主插件条目的状态；没有宿主条目的包显示为未运行。选中插件后会插入名称，以及可解析时的真实本地目录引用。文件访问仍使用 DSH 现有的工具和权限。
 
 #### 🌐 @External conversations — 外部对话平台
 
-支持 ChatGPT、Claude、Gemini、DeepSeek、Grok 和 Kimi 的历史对话。
+支持 ChatGPT、Claude、Gemini、DeepSeek、Grok、Kimi、Qwen 国际版、千问国内版和豆包的历史对话。
 
-未发布的开发版还新增了 **Qwen 国际版、千问国内版、豆包**。先在对应来源卡片连接账号，再同步；凭据仅存系统密钥库，较长的 Cookie 组合分段保存。Qwen/千问目前读取普通历史，豆包读取最近一页；项目、归档、旧消息翻页及附件下载尚未完整支持。不完整列表不会把未出现的会话标为远端已删除。旧用户已有的来源启用选择保持不变。
+后三个平台是 v0.6.0 新增的：先在对应来源卡片连接账号，再同步；凭据仅存系统密钥库，较长的 Cookie 组合分段保存。Qwen/千问目前读取普通历史，豆包读取最近一页；项目、归档、旧消息翻页及附件下载尚未完整支持。不完整列表不会把未出现的会话标为远端已删除。旧用户已有的来源启用选择保持不变。
 
 <p align="center"><img src="./images/at-external-conversations.png" alt="通过 @ 菜单浏览外部对话" width="800" /></p>
 
-“在本地保存完整正文”可离线读取已同步文本，不代表附件也已离线保存。自动同步和启动时同步默认关闭，可在设置中开启。
+“把网页对话的正文也存到本机”可离线读取已同步文本，不代表附件也已离线保存。自动同步和启动时同步默认关闭，可在设置中开启。
 
 **按平台过滤**：
 
@@ -342,7 +346,7 @@ DeepSeek 和 Kimi 支持在来源卡片点击 **连接账号**：首次通过 Op
 
 - **标题匹配**：支持模糊搜索对话标题
 
-- **正文检索**：仅在“在本地保存完整正文”模式下可用；标题匹配不足时搜索已同步正文，并在候选行显示匹配片段
+- **正文检索**：仅在打开“把网页对话的正文也存到本机”时下可用；标题匹配不足时搜索已同步正文，并在候选行显示匹配片段
 
 - **平台和账号隔离**：按 Provider 和账号作用域分别维护会话历史
 

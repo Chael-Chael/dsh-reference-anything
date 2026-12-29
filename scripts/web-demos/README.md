@@ -57,6 +57,8 @@ node scripts/web-demos/start.mjs
 
 必须先 build：prepare 复制的是 `lib/` 编译产物，不会自动编译 `src/`。它会备份旧 HTML 动画并校验五支原 GIF 的 SHA-256，然后更新隔离插件副本、演示服务和样例文件。这个脚本需要已经初始化的 Web profile，也依赖当前旧动画目录存在。
 
+只录不需要模拟数据的场景（目前是 `settings-menu`）时，用 `node scripts/web-demos/prepare.mjs --real`：不注入演示服务，直接录真实插件；独立目录里没有用户数据。`fixtures.mjs` 仍按 0.5.2 的服务结构编写，其他场景重录前要先更新它。
+
 修改 `fixtures.mjs` 后也要重新 prepare 并重启，运行中的服务不会直接读取脚本源文件的修改。只改 `record.mjs` 则下一次录制立即生效。
 
 注意：prepare 会更新独立环境，但不会清空以前导入的演示会话和设置；多次录制可能在侧栏积累同名示例会话。
@@ -71,6 +73,7 @@ node scripts/web-demos/start.mjs
 | `new-local-sources` | 分别输入 `@omp:`、`@copilot-vscode:`、`@copilot-cli:`、`@doubao:` → Enter → 清空草稿 | 四种新增来源的只读引用；使用虚构候选，不代表真实数据读取验收 |
 | `chat-import-upgrade` | 切换到升级场景 → 输入 `@agent:` → 点击升级 Chat Import → 设置 → 引用万物 → 本地 Agent 对话查看状态 | 展示版本不兼容时的入口，以及模拟升级后的“需要重启”状态 |
 | `local-plugins` | 输入 `@plugin:dsh-reference-anything` → Enter | 插入真实插件列表中的插件引用 |
+| `settings-menu` | 设置 → 引用万物 → 拖动第二组到最前 → 拿掉「技能」再加回 → 每组条数输入 2 | 设置页就是 `@` 菜单，改动立刻生效；分组内容是界面自带的示例 |
 | `shortcuts` | 设置 → 引用万物 → 将本地 Agent 快捷词设为 `agent, work`，网页对话设为 `chat, work` → 关闭设置 → 输入 `@work:缓存`，再试 `@codex:缓存` | 共享快捷词可匹配多个来源；具体提供方快捷词仍缩小范围 |
 
 手动演示升级前，在终端 B 切换场景：

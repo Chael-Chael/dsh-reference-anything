@@ -15,7 +15,7 @@ for(const [kind,label,provider] of [['omp','OMP 测试计划','oh-my-pi'],['copi
 Object.assign(ReferenceAnythingRemote.prototype,{
  async agentSearch(_agent,{query,limit,kind}){return agents.filter(row=>(!kind||row.kind===kind)&&(row.label.includes(query)||!query)).slice(0,limit)},
  async agentStats(){return [{agent:'codex',conversations:1,readable:true},{agent:'claude-code',conversations:1,readable:true}]},
- async chatImportStatus(){const upgrade=mode()==='chat-import-upgrade';if(!upgrade)upgraded=false;return {state:upgrade?(upgraded?'restart-required':'incompatible'):'ready',version:!upgrade||upgraded?'0.26.3':'0.25.0',missing:upgrade&&!upgraded?['resumeSummary']:[],canUpgrade:upgrade&&!upgraded}},
+ async chatImportStatus(){const upgrade=mode()==='chat-import-upgrade';if(!upgrade)upgraded=false;return {state:upgrade?(upgraded?'restart-required':'incompatible'):'ready',version:!upgrade||upgraded?'0.27.3':'0.25.0',missing:upgrade&&!upgraded?['resumeSummary']:[],canUpgrade:upgrade&&!upgraded}},
  async chatImportUpgradeInstall(){assert.equal(mode(),'chat-import-upgrade');await new Promise(r=>setTimeout(r,1400));upgraded=true;return this.chatImportStatus()},
  async quickHealth(){return health},async health(){return health},async profiles(){return []},async stats(){return []},
  async search({query,provider}){return [{uriId:'demo-chatgpt',provider:'chatgpt',title:'缓存失效策略'},{uriId:'demo-claude',provider:'claude',title:'缓存命中率优化'}].filter(row=>(!provider||row.provider===provider)&&row.title.includes(query)).map(row=>({...row,url:'https://example.invalid/demo',updatedAt:'2026-10-17T08:00:00Z',syncedAt:'2026-10-17T08:00:00Z',turnCount:2,partial:false,matchedVia:'title'}))},

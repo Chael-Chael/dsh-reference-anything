@@ -44,8 +44,8 @@ Use one `@` menu to reference:
 - 🧩 DSH commands and Skills
 - 📁 Workspace files and folders
 - 💬 DSH session history
-- 🖥️ **Local Agent conversations:** bundled scanning and read-only parsers for 33 source formats, including Claude Code, Codex and Cursor; optional import into DSH through Chat Import. Live acceptance coverage is recorded separately.
-- ✨ **Added by this plugin — highlight: Historical conversations from web chatbots including ChatGPT, Claude, Gemini, DeepSeek, Grok, and Kimi**
+- 🖥️ **Local Agent conversations:** bundled scanning and read-only parsers for 38 source formats, including Claude Code, Codex and Cursor; optional import into DSH through Chat Import. Live acceptance coverage is recorded separately.
+- ✨ **Added by this plugin — highlight: Historical conversations from web chatbots including ChatGPT, Claude, Gemini, DeepSeek, Grok, Kimi, Qwen, Qianwen, and Doubao**
 - ☁️ **Added by this plugin: Files from cloud drives connected through OpenList**
 - 🧩 **Added by this plugin: Installed and configured local DSH plugins, without repeatedly hunting through directories**
 
@@ -53,7 +53,7 @@ Beyond extending what `@` can reference, Reference Anything also enhances the `@
 
 - Customize visible groups: enable or hide `Commands`, `Skills`, files, DSH sessions, local agent conversations, external conversations, cloud-drive files, and local plugins, then arrange them in any order
 - Customize shortcuts: assign your own shortcuts to source groups, web providers, local agents, and cloud-drive mounts
-- Customize result counts: set each group's collapsed row count and hard candidate cap independently
+- Customize result counts: set how many rows each group shows by default
 - Choose how to browse: expand or collapse individual groups, or use DSH's native scrolling list
 - Enhanced visual icons and commands: distinguish reference sources with type icons and platform logos
 
@@ -70,14 +70,20 @@ Beyond extending what `@` can reference, Reference Anything also enhances the `@
 
 Type `@`, search across enabled sources, and insert the selected reference into the current task. Each source keeps its own access and loading behavior: files use DSH's permission-constrained tools, DSH sessions use the native session-reference protocol, local agent transcripts are streamed straight off disk, cloud-drive files are fetched a window at a time over the drive's own API, and external conversation bodies are read on demand.
 
-**The External conversations group** — and only that group — uses OpenCLI to reach AI chat sessions you are already logged into. By default it stores conversation titles locally and the agent fetches remote content on demand; an optional offline-mirror mode stores the latest complete bodies locally instead. **Local agent conversations need none of that**: those transcripts are already files on your own disk, so that group reads them directly, with no browser, no OpenCLI, and nothing mirrored.
+**The External conversations group** — and only that group — relies on your browser sign-ins: ChatGPT, Claude, Gemini and Grok are read through OpenCLI in windows you are already logged into, while DeepSeek, Kimi, Qwen, Qianwen and Doubao are read by the plugin in the background once you connect the account. By default it stores conversation titles locally and the agent fetches remote content on demand; an optional offline-mirror mode stores the latest complete bodies locally instead. **Local agent conversations need none of that**: those transcripts are already files on your own disk, so that group reads them directly, with no browser, no OpenCLI, and nothing mirrored.
 
 > [!NOTE]
 > DSH is currently in Beta, so its underlying capabilities and interfaces may change as it evolves. This plugin will adapt alongside those changes. Because of some current DSH limitations, parts of the implementation may not yet be ideal; we will continue to follow DSH updates and improve the plugin over time. See the relevant sections below for specific limitations and usage notes.
 
-DeepSeek and Kimi offer **Connect account** in their source cards. The first connection reads the signed-in webpage token through OpenCLI and saves it in the OS keyring using pinned `@napi-rs/keyring@2.1.2`. The Host then reads history, messages and same-origin attachments without keeping a browser open. Reconnect after expiry; deleting the saved credential keeps the conversation index. Windows uses Credential Manager, macOS uses Keychain, and Linux requires an unlocked Secret Service. There is no plaintext fallback. An OS keyring does not guarantee isolation from all malicious software running as the same user.
+DeepSeek, Kimi, Qwen, Qianwen and Doubao offer **Connect account**. It is optional for DeepSeek and Kimi, which can also be read through the browser. The first connection reads the signed-in webpage token through OpenCLI and saves it in the OS keyring using pinned `@napi-rs/keyring@2.1.2`. The Host then reads history, messages and same-origin attachments without keeping a browser open. Reconnect after expiry; deleting the saved credential keeps the conversation index. Windows uses Credential Manager, macOS uses Keychain, and Linux requires an unlocked Secret Service. There is no plaintext fallback. An OS keyring does not guarantee isolation from all malicious software running as the same user.
 
 ## 📰 News
+
+### v0.6.0
+
+![Adjust the @ menu right on the settings page: drag to reorder, remove and add groups, change the rows per group; sample content](./docs/release/0.6.0/demos/settings-menu.gif)
+
+The settings page is now your `@` menu: drag to reorder, click × to remove, type how many rows each group shows, and see the result at once. New installs get a three-step guide, and related past conversations are suggested above the input box while you write. DeepSeek and Kimi can keep a saved sign-in and be read in the background, and Qwen, Qianwen and Doubao web chats are new. Importing requires Chat Import 0.27.3 or a compatible newer version. [Release notes and upgrade guide](./docs/release/0.6.0/README.md).
 
 ### v0.5.2
 
@@ -98,7 +104,7 @@ Now, when you find a local session in the `@` menu, you have two ways to use it:
 - **Reference as context (`Enter`)**: Insert the session directly as a reference;
 - **Import and continue chatting (`Tab`)**: Open the action menu, select **Import**, and confirm to bring the entire conversation history into DSH and keep chatting seamlessly! (Prefer a faster workflow? You can disable the confirmation prompt in Settings.)
 
-> 💡 **Note**: Importing requires `dsh-chat-import` v0.26.3 or a compatible newer version to be installed and enabled.
+> 💡 **Note**: Importing requires `dsh-chat-import` v0.27.3 or a compatible newer version to be installed and enabled.
 
 ![Press Enter to reference a session, or Tab to open the action menu and import history; uses mock data.](./docs/release/0.5.0/demos/agent-import.gif)
 
@@ -106,7 +112,7 @@ Now, when you find a local session in the `@` menu, you have two ways to use it:
 
 If an outdated version of `dsh-chat-import` prevents you from using chat import or handoff summaries, you no longer need to update it manually.
 
-Simply click the **upgrade prompt** right inside the menu to update to v0.26.3 or later. If prompted after the upgrade, restart DSH to apply the changes.
+Simply click the **upgrade prompt** right inside the menu to update to v0.27.3 or later. If prompted after the upgrade, restart DSH to apply the changes.
 
 ![Upgrade dsh-chat-import from the menu and view the simulated restart prompt in settings.](./docs/release/0.5.0/demos/chat-import-upgrade.gif)
 
@@ -167,7 +173,7 @@ You can now navigate folder hierarchies directly inside the `@` file menu:
 
 ## 📦 Installation
 
-This version is **v0.5.2**, with a declared minimum DSH SDK version of **`0.2.0-rc.2`**.
+This version is **v0.6.0**, with a declared minimum DSH SDK version of **`0.2.0-rc.2`**.
 
 ### Official desktop app
 
@@ -195,18 +201,18 @@ dsh plugin --profile web add dshmarket
 dsh plugin --profile web add dsh-reference-anything
 ```
 
-The installed version depends on the selected channel; this README describes v0.5.2.
+The installed version depends on the selected channel; this README describes v0.6.0.
 
 ### Optional: Connect web AI chats
 
 Only web chats need this step. Local sources work without it. Sign into the desired platforms in your browser. OpenCLI is installed with this plugin; adapter setup still needs npm.
 
-After installing the DSH plugin, open `Settings → Reference Anything → Availability check` in DSH (restart DSH first if this settings entry is not yet visible), then click **One-click setup**. It uses OpenCLI 2.0.0 installed as a runtime dependency and updated together with this plugin; installs the bundled adapters for all six platforms; starts or refreshes Browser Bridge; and opens the OpenCLI Browser Bridge page in the [Chrome Web Store](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk). Confirm the extension installation, then return and click **Recheck setup**. Any remaining failed check displays its own recovery action.
+After installing the DSH plugin, open **Settings → Reference Anything** in DSH (restart DSH first if it is not there yet), click **Connect a platform** in the web chats row, choose a platform, then click **One-click setup**. It uses OpenCLI 2.1.0 installed as a runtime dependency and updated together with this plugin; installs the bundled adapters for all six platforms; starts or refreshes Browser Bridge; and opens the OpenCLI Browser Bridge page in the [Chrome Web Store](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk). Confirm the extension installation, then return and click **Recheck setup**. Any remaining failed check displays its own recovery action.
 
 For a custom global OpenCLI, install it manually and enter its full executable path in settings. The default opencli always uses the plugin dependency:
 
 ```powershell
-npm install --global "@jackwener/opencli@2.0.0"
+npm install --global "@jackwener/opencli@2.1.0"
 opencli plugin install file:///C:/path/to/dsh-reference-anything/opencli-plugin
 opencli daemon restart
 ```
@@ -215,15 +221,15 @@ Replace `C:/path/to/dsh-reference-anything` with the repository location. Browse
 
 ## 🚀 Usage
 
-Reference Anything registers eight sources in the native DSH `@` menu rather than introducing a separate search interface. Settings let you choose which groups appear, their order, their collapsed row count, their hard candidate cap, and whether groups use plugin-owned collapse actions or the native scrolling list. A separate one-click control switches the visible picker back to DSH's official file/session list without stopping the plugin, synchronization service, local data, or model-facing tools; the same control restores the Reference Anything picker at any time.
+Reference Anything registers eight sources in the native DSH `@` menu rather than introducing a separate search interface. The settings page is a copy of your `@` menu: drag groups to reorder them, click × to remove one, and click a name at the bottom to add it back. The bottom bar switches the icon style and sets how many rows each group shows; leave the box empty to show all.
 
 1. Type `@` to browse sources, or enter a keyword such as `@cache-design`.
 2. Click a result, or select it with the arrow keys and press `Enter`. For workspace folders, `Tab` opens the folder and `Enter` inserts a reference.
 3. Add your request and send it: “Use this Codex conversation and project folder to check whether the earlier plan has been implemented.”
 
-For web chats, complete the connection steps above, then choose platforms, browser profile, storage mode, and history range under **Settings → Reference Anything → Web AI conversation sync settings** and start syncing. For cloud files, connect OpenList and add a mount in Settings.
+For web chats, complete the connection steps above, then start a sync from the `@` menu or the settings page; the browser, storage and history options are in the web chats row. For cloud files, click **Connect a drive** in the cloud drive row.
 
-The default **Read bodies on demand** mode stores only the title index locally and uses the browser when an agent needs the conversation. Choose **Store full bodies locally** for offline reading and full-text search. The plugin checks for new versions when it loads; release notes are available in Settings, and installed updates take effect after restarting DSH.
+The default **Read bodies on demand** mode stores only the title index locally and uses the browser when an agent needs the conversation. Turn on **Also store web chat text on this computer** for offline reading and full-text search. The plugin checks for new versions when it loads; release notes are available in Settings, and installed updates take effect after restarting DSH.
 
 Release-card demo images load from GitHub only when their card is displayed. They require network access; text and navigation remain available if an image fails to load.
 
@@ -244,7 +250,7 @@ These examples use the current defaults. After changing shortcuts, use the value
 | `@plugin:` | Local DSH plugins |
 | `@command:` / `@skill:` | Commands / Skills |
 
-Under **General**, set shortcuts for groups, web providers, local agents, and cloud mounts. Separate multiple shortcuts with commas: set the file group to `file,f`, then use `@f:README`. A shortcut can target multiple sources. Full-width colons (`：`) are also supported.
+Under **Advanced** on the settings page, set shortcuts for groups, web providers, local agents, and cloud mounts. Separate multiple shortcuts with commas: set the file group to `file,f`, then use `@f:README`. A shortcut can target multiple sources. Full-width colons (`：`) are also supported.
 
 ### 🧩 One `@` menu, multiple sources
 
@@ -281,15 +287,13 @@ Type `@session:` to browse DSH sessions through the official session-reference R
 
 Selected sessions use DSH's canonical `dsh-session:` mention and native session appearance. Snapshot preparation and resolution remain owned by DSH rather than this plugin.
 
-The bundled 0.26.3 reader also supports **oh-my-pi (`@omp:`)** from `~/.omp/agent/sessions`; importing requires Chat Import 0.26.3 or newer.
-
 #### 🖥️ @Local agent conversations — transcripts from local agent CLIs
 
 Type `@agent:` to search and reference conversations saved by other local agent tools.
 
-New sources: **Copilot VS Code (`@copilot-vscode:`)**, **Copilot CLI (`@copilot-cli:`)** and **Doubao Desktop (`@doubao:`)**. Doubao can only reference conversations whose bodies are cached locally; open the conversation in Doubao first if it is missing.
+New in v0.6.0: **CodeBuddy Code (`@codebuddy:`)**, **CodeArts (`@codearts:`)**, **openCoWork (`@opencowork:`)**, **Cherry Studio (`@cherrystudio:`)** and **jcode (`@jcode:`)**. Cherry Studio and jcode are off until you turn them on in Settings. Doubao Desktop (`@doubao:`) can only reference conversations whose bodies are cached locally; open the conversation in Doubao first if it is missing.
 
-All 33 sources use bundled read-only scanners and parsers derived from dsh-chat-import. Scanning and references work without installing Chat Import. Source switches, additional directories and workspace scope still apply; settings show source paths, counts and scan errors. Enter inserts a reference, including recoverable images through DSH attachments; viewing images requires a vision-capable model. Confirmed empty conversations are hidden; read errors remain visible. Local references now store a readable source, path and session ID; reselect references created with the old local URI protocol.
+All 38 sources use bundled read-only scanners and parsers derived from dsh-chat-import. Scanning and references work without installing Chat Import. Source switches, additional directories and workspace scope still apply; settings show source paths, counts and scan errors. Enter inserts a reference, including recoverable images through DSH attachments; viewing images requires a vision-capable model. Confirmed empty conversations are hidden; read errors remain visible. Local references now store a readable source, path and session ID; reselect references created with the old local URI protocol.
 
 When you send local references, the plugin appends one aggregated background after each user message. The model reads a local session through the single `reference` tool with `source: "local"` and a readable id such as `codex:2026/11/13/rollout-….jsonl` (`<agent>[@<scan location>]:<relative path>[#<session>]`; no user name or absolute path). Images and the tool-call record stream are children: the model lists the id, then reads a child, images with `as: "image"`.
 
@@ -305,7 +309,7 @@ The scanner runs in a separate process and caches metadata for 30 seconds. Parsi
 
 <p align="center"><img src="./images/at-local-agents.png" alt="Browse other local agents' transcripts from the @ menu" width="800" /></p>
 
-**Supported sources:** Claude Code, Codex, Cursor, Gemini CLI, Antigravity, Reasonix, opencode, mimocode, zcode, Grok Build, OpenClaw, Pi, Hermes, Kimi, Kilo Code, Qoder, ChatGPT exports, WorkBuddy, Qwen Code, Continue, Cline, Goose, DSH 4, Zed, Crush, Teleagent, Trae Work, Vibe, and DSH.
+**Supported sources:** Claude Code, Codex, Cursor, Gemini CLI, Antigravity, Reasonix, opencode, mimocode, zcode, Grok Build, OpenClaw, Pi, Hermes, Kimi, Kilo Code, Qoder, ChatGPT exports, WorkBuddy, Qwen Code, Continue, Cline, Goose, DSH 4, Zed, Crush, Teleagent, Trae Work, Vibe, DSH, oh-my-pi, Copilot VS Code, Copilot CLI, Doubao Desktop, CodeBuddy Code, CodeArts, openCoWork, Cherry Studio, and jcode.
 
 **Features:**
 
@@ -319,19 +323,19 @@ References read local history without modifying it. Import and handoff-summary a
 
 #### 🧩 @Local plugins — installed and configured plugins
 
-Use `@plugin:` to find plugins. Settings can also show only running plugins or hide official DeepSeek plugins. Under **Settings → Reference Anything → General**, the **All local plugins** switch enables or disables this group immediately; the choice is saved. It is enabled by default, with six collapsed rows and a candidate cap of 50.
+Use `@plugin:` to find plugins. Settings can also show only running plugins or hide official DeepSeek plugins. Click × on the group in the settings page to remove it; the choice is saved. It is on by default.
 
 The list uses the active DSH loader's composed entries and lifecycle state, supplemented by declared profile bundles and installed packages with DSH bundle/client metadata. Ordinary dependencies are excluded. Running, disabled, and not-running states describe host entries; packages without a host entry are shown as not running. Selecting a plugin inserts its name and, when available, a native reference to its real local directory. File access still uses DSH's existing tools and permissions.
 
 #### 🌐 @External conversations — external conversation platforms
 
-Supports historical conversations from ChatGPT, Claude, Gemini, DeepSeek, Grok, and Kimi.
+Supports historical conversations from ChatGPT, Claude, Gemini, DeepSeek, Grok, Kimi, Qwen (international), Qianwen (China), and Doubao.
 
-The unreleased development version also adds **Qwen (international), Qianwen (China), and Doubao**. Connect each account from its source card before syncing. Credentials stay in the OS keyring; large Cookie bundles are split into keyring entries. Qwen/Qianwen currently list ordinary history; Doubao lists the recent page. Projects, archives, older message pagination and attachment downloads are not fully supported. Limited inventories never mark unseen conversations as remotely deleted. Existing installations keep their enabled-source choices.
+The last three are new in v0.6.0. Connect each account before syncing. Credentials stay in the OS keyring; large Cookie bundles are split into keyring entries. Qwen/Qianwen currently list ordinary history; Doubao lists the recent page. Projects, archives, older message pagination and attachment downloads are not fully supported. Limited inventories never mark unseen conversations as remotely deleted. Existing installations keep their enabled-source choices.
 
 <p align="center"><img src="./images/at-external-conversations.png" alt="Browse external conversations from the @ menu" width="800" /></p>
 
-**Store full bodies locally** enables offline reading of synchronized text; it does not mean attachments are saved offline. Automatic and startup sync are off by default and can be enabled in Settings.
+**Also store web chat text on this computer** enables offline reading of synchronized text; it does not mean attachments are saved offline. Automatic and startup sync are off by default and can be enabled in Settings.
 
 **Platform filtering:**
 
