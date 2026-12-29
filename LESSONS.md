@@ -228,3 +228,9 @@
 - **构建命令接 `| tail` 会吞掉失败**：2026-12-29 功能卡引用的 GIF 还没录，构建其实报错，但 `npm run build | tail && prepare` 照样往下走，用旧产物录了演示。要先 `set -o pipefail`，或把输出写进文件再看退出码。先放好 GIF 再构建。
 
 - **隐藏推荐条不能取消它的注册**：`conversation.input.dock` 的注册同时启动草稿跟踪，新手引导的“打开 @ 菜单”靠它知道草稿内容。2026-12-29 直接不注册时，引导把 `@` 插到了错误位置，由 `client-first-run.spec.tsx` 拦下。改为注册一个空组件。
+
+- **宿主接口的模拟要按新版宿主的真实行为写**：0.5.2 起 DSH 0.3+ 的导入一直不能用，单测全绿。先是读 `ctx.root` 会抛错（cordis 4.2 改用 `Symbol.for('cordis.root')`），修好后又遇到 `installBundle` 对已安装插件返回 `already-installed`，升级要走 `updateBundle`。升级宿主后，在隔离环境里真实点一次“升级 → 导入”。证据：`tests/chat-import-compatibility.spec.ts`。
+
+- **`git merge` 的输出也不能接 `| tail -1`**：2026-12-29 主检出有未提交的 README，合并中止，只看到最后一行，随后用旧代码重建并误判修复无效。合并后核对 `git log -1`。
+
+- **模型余额不足也能验证引用**：发送后导出 Session Log，看注入的 `<references>` 是否有正文；模型回答仍记 BLOCKED。多个浏览器不能并行发送，它们共用同一个草稿会话。
