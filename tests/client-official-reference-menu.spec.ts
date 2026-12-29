@@ -22,6 +22,20 @@ function setup() {
   return { picker, menu, controller, picked, restore, open, items, pick, files, service }
 }
 
+it('shows three rows per section with an empty search and six with one, unless another number is stored', () => {
+  const h = setup()
+  h.picker.files.limit = h.picker.sessions.limit = 6
+  const files = () => h.items().filter(row => row.section === 'Files' && row.name.startsWith('Files')).length
+  h.menu.set(h.open)
+  expect(files()).toBe(3)
+  h.menu.set({ ...h.open, hit: { ...h.open.hit!, query: 'fi' } })
+  expect(files()).toBe(6)
+  h.picker.files.limit = 5
+  h.menu.set({ ...h.open, generation: 2 })
+  expect(files()).toBe(5)
+  h.restore()
+})
+
 it('collapses each official section and forwards original candidates unchanged', () => {
   const h = setup()
   h.menu.set(h.open)
@@ -79,13 +93,11 @@ it('does not reparse official candidates on navigation or unrelated source updat
   } finally { parse.mockRestore(); h.restore() }
 })
 
-it('falls back on unknown candidate contracts and native-scroll', () => {
+it('falls back on unknown candidate contracts', () => {
   const h = setup()
   const unknown: InputTriggerCandidate = { name: 'future', section: 'Files', value: '{}' }
   h.menu.set({ ...h.open, groups: [{ ...h.open.groups[0]!, items: [...h.files, unknown] }] })
   expect(h.items()).toEqual([...h.files, unknown])
-  h.picker.displayMode = 'native-scroll'; h.menu.set(h.open)
-  expect(h.items()).toEqual(h.open.groups[0]!.items)
   h.restore()
 })
 

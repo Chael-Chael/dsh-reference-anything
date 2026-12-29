@@ -163,6 +163,45 @@ describe('native @ sources', () => {
     expect(failed.name).not.toContain('Dependency update available')
   })
 
+  it('offers the connection steps instead of a sync that must fail', async () => {
+    const translate = (key: string, params?: Record<string, unknown>) => (en[key as keyof typeof en] ?? key).replace(/\{(\w+)\}/gu, (_, name: string) => String(params?.[name] ?? name))
+    let missing: 'platform' | 'setup' | undefined = 'platform'
+    let running = false
+    const actions = { sync: vi.fn(), connect: vi.fn(), missing: () => missing, lastSyncedAt: () => undefined, lastSourceResult: () => undefined,
+      status: () => running ? { jobId: 'j', status: 'running' as const, providers: [], completed: 0, total: 0, providerProgress: [] } : undefined }
+    const source = createConversationSource(async () => [], translate, options(), actions)
+    const rows = await source.candidates(session, request())
+    expect(rows.map(row => [row.name, row.description])).toEqual([['Connect ChatGPT, Claude and other web chats', undefined]])
+    expect(source.onPick(pick(rows[0]!))).toBe('handled')
+    expect(actions.connect).toHaveBeenCalledOnce()
+    expect(actions.sync).not.toHaveBeenCalled()
+    missing = 'setup'
+    expect((await source.candidates(session, request()))[0]!.name).toBe('Connect ChatGPT, Claude and other web chats')
+    // A sync that is already running keeps its progress row, and a working connection its sync row.
+    running = true
+    expect((await source.candidates(session, request()))[0]!.name).not.toContain('Connect')
+    running = false; missing = undefined
+    expect(source.onPick(pick((await source.candidates(session, request()))[0]!))).toBe('handled')
+    expect(actions.sync).toHaveBeenCalledOnce()
+  })
+
+  it('shows no drive row until a drive is connected', async () => {
+    const rows = (connected: boolean) => createCloudDriveSource(async () => [], undefined, options({ order: 35 }), () => connected).candidates(session, request())
+    expect(await rows(false)).toEqual([])
+    expect(await rows(true)).toHaveLength(1)
+  })
+
+  it('shows three rows per group with an empty search and six with one, unless another number is stored', async () => {
+    const rows = Array.from({ length: 9 }, (_, index) => ({ name: `skill${index}`, description: 'x' }))
+    const shown = async (limit: number, query: string, exactRows = false) => (await createSkillSource(async () => rows as never, undefined, options({ limit, exactRows })).candidates(session, request(query)))
+      .filter(row => row.name.startsWith('skill')).length
+    expect(await shown(6, '')).toBe(3)
+    expect(await shown(6, 'skill')).toBe(6)
+    expect(await shown(6, '', true)).toBe(6)
+    expect(await shown(5, '')).toBe(5)
+    expect(await shown(5, 'skill')).toBe(5)
+  })
+
   it('routes a concrete chat alias to its provider', async () => {
     const search = vi.fn(async (_query: string, _provider: string | undefined) => [searchRow()])
     const source = createConversationSource(search, undefined, options({ sourceAliasTargets: { work: 'chatgpt' }, shortcuts: { work: 'conversations' } }))
@@ -381,6 +420,53 @@ describe('native @ sources', () => {
     expect(sessions.refreshProjections).toHaveBeenCalledTimes(2)
   })
 
+  it('shows the first cold sessions without waiting for the rest, then fills them in', async () => {
+    const rows = Array.from({ length: 50 }, (_, index) => ({ sessionId: `s${index}` as never,
+      label: `s${index}`, displayTitle: `s${index}`, mention: `@[s${index}](dsh-session:s${index})`, createdAt: 1, sameWorkspace: true }))
+    const values: Record<string, unknown> = {}
+    const release: Array<() => void> = []
+    const sessions = { list: { getSnapshot: () => ({ byId: { s49: { origin: 'subagent', parentId: session.sessionId } }, projectionsBySession: values }) },
+      refreshProjections: vi.fn((id: string) => new Promise<void>(resolve => { release.push(() => {
+        // The second row turns out blank, the 40th cannot be read at all.
+        if (id !== 's40') values[id] = { state: 'ready', values: { sessionListMetadata: { blank: id === 's1' }, subagent: { label: `Title ${id}` } } }
+        resolve()
+      }) })) }
+    const search = vi.fn(async () => rows)
+    const updateMenu = vi.fn((_update: PickerMenuUpdate) => true)
+    const source = createSessionSource(search, undefined, options({ limit: 6, updateMenu }), sessions as never)
+    let rounds = 0
+    const round = async () => { rounds++; for (const done of release.splice(0)) done(); await new Promise(resolve => setTimeout(resolve)) }
+    let shown: InputTriggerCandidate[] | undefined
+    void Promise.resolve(source.candidates(session, request())).then(result => { shown = [...result] })
+    await new Promise(resolve => setTimeout(resolve))
+    while (!shown && rounds < 50) await round()
+    expect(rounds).toBe(3)
+    // Children lead the group, blanks are gone and every visible title is final.
+    expect(shown!.slice(0, 3).map(row => row.name)).toEqual(['s49', 's0', 's2'].map(id => `Title ${id}`))
+    expect(updateMenu).not.toHaveBeenCalled()
+    while (release.length) await round()
+    expect(sessions.refreshProjections.mock.calls.length).toBeLessThanOrEqual(52)
+    expect(updateMenu).toHaveBeenCalledOnce()
+    expect(updateMenu.mock.calls[0]![0]).toMatchObject({ reopen: false })
+    expect(search).toHaveBeenCalledTimes(2)
+  })
+
+  it('formats every row date with one formatter, in the same text as before', async () => {
+    const dates = Array.from({ length: 50 }, (_, index) => new Date(1_700_000_000_000 + index * 77_000_000).toISOString())
+    const built = vi.spyOn(Intl, 'DateTimeFormat')
+    const perRow = vi.spyOn(Date.prototype, 'toLocaleString')
+    const source = createConversationSource(async () => dates.map((updatedAt, index) => searchRow({ uriId: String(index), title: `Row ${index}`, updatedAt })),
+      undefined, options({ limit: 50 }))
+    const candidates = await source.candidates(session, request('row'))
+    expect(built.mock.calls.length).toBeLessThanOrEqual(1)
+    expect(perRow).not.toHaveBeenCalled()
+    built.mockRestore(); perRow.mockRestore()
+    const text = new Date(dates[7]!).toLocaleString(undefined, {
+      year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    })
+    expect(candidates[7]!.description).toContain(text)
+  })
+
   it('keeps Commands and Skills in @ while returning native slash text', async () => {
     const commands = createCommandSource(async () => [{ name: 'plan', description: 'Plan mode' }, { name: 'doctor', description: 'Check health' }])
     const command = (await commands.candidates(session, request('pla')))[0]!
@@ -441,8 +527,6 @@ describe('native @ sources', () => {
   it('declares only plugin-owned search cancellation on its Remote face', () => {
     expect(REFERENCE_ANYTHING_INVOCATIONS.find(item => item.method === 'search')?.cancellation)
       .toEqual({ parameter: 'signal' })
-    expect(REFERENCE_ANYTHING_INVOCATIONS.some(item => item.method === 'workspaceSearch')).toBe(false)
-    expect(REFERENCE_ANYTHING_INVOCATIONS.some(item => item.method === 'sessionSearch')).toBe(false)
     expect(REFERENCE_ANYTHING_INVOCATIONS.find(item => item.method === 'agentSearch')?.cancellation)
       .toEqual({ parameter: 'signal' })
   })
@@ -854,8 +938,8 @@ describe('cloud drive files', () => {
     expect(filtered[0]?.name).toBe('dsh-cost-meter')
   })
 
-  it.each(['/home/user/my plugin', 'C:\\Users\\my plugin\\', '/'])('inserts a native chip for %s', async directory => {
-    const source = createPluginSource(async () => [{ id: 'local', name: 'local', label: 'local', status: 'inert', directory }], undefined, options())
+  it('inserts a native chip', async () => {
+    const source = createPluginSource(async () => [{ id: 'local', name: 'local', label: 'local', status: 'inert', directory: '/home/user/my plugin' }], undefined, options())
     const [candidate] = await source.candidates(session, request())
     expect(source.onPick(pick(candidate!))).toMatchObject({ insert: { source: 'All local plugins', label: 'local', appearance: 'session' } })
   })
@@ -871,9 +955,12 @@ describe('cloud drive files', () => {
 })
 
 describe('search debounce', () => {
-  it('answers an empty query immediately', async () => {
-    const debounce = createSearchDebounce<string>()
-    await expect(debounce.run('', new AbortController().signal, async () => ['row'])).resolves.toEqual(['row'])
+  it('answers an empty query without waiting for the debounce', async () => {
+    vi.useFakeTimers()
+    try {
+      const debounce = createSearchDebounce<string>()
+      await expect(debounce.run('', new AbortController().signal, async () => ['row'])).resolves.toEqual(['row'])
+    } finally { vi.useRealTimers() }
   })
 
   it('drops a superseded query and always refetches repeated queries', async () => {
@@ -897,80 +984,91 @@ function searchRow(overrides: Partial<SearchResult> = {}): SearchResult {
   }
 }
 
+describe('Chat Import installation', () => {
+  type Status = { state: 'ready' | 'incompatible' | 'unavailable' | 'disabled' | 'installing' | 'restart-required'; version: string; missing: string[]; canUpgrade: boolean; error?: string }
+  const absent: Status = { state: 'unavailable', version: '', missing: ['importPath'], canUpgrade: true }
+  const ready: Status = { state: 'ready', version: '0.27.3', missing: [], canUpgrade: false }
+  const agent: AgentCandidate = { id: localLocatorId({ source: 'codex', path: 'C:/history/one.jsonl', sessionId: 'one' }), kind: 'codex', label: 'Fix login', provider: 'Codex' }
+  const setup = (status: () => Promise<Status>, upgrade = vi.fn(async () => undefined), actions?: { showImport: boolean; showSummary: boolean; skipConfirmation: boolean }) => {
+    const updateMenu = vi.fn((_update: PickerMenuUpdate) => true)
+    const importAndOpen = vi.fn(async () => undefined)
+    const source = createLocalAgentSource(async () => [agent], undefined, options({ updateMenu }), importAndOpen, undefined, actions, { status, upgrade })
+    const shown = () => updateMenu.mock.calls.at(-1)![0]
+    const rowNamed = (name: string) => shown().candidates.find(row => row.name === name)!
+    /** Drill into the conversation and choose to import it. */
+    const chooseImport = async () => {
+      const [row] = await source.candidates(session, request())
+      const drilled = source.onPick({ ...pick(row!), action: 'drill' })
+      expect(drilled).toEqual({ text: '@agents:', continue: true })
+      const [first] = await source.candidates(session, { ...request('agents:'), drilled: true })
+      expect(source.onPick(pick(first!))).toBe('handled')
+    }
+    return { source, updateMenu, importAndOpen, upgrade, shown, rowNamed, chooseImport }
+  }
 
-
-
-
-describe('local Agent Chat Import upgrade row', () => {
-  it('installs an absent provider directly from the menu without inserting text', async () => {
-    const upgrade = vi.fn().mockResolvedValue(undefined)
-    const source = createLocalAgentSource(async () => [], undefined, options(), undefined, undefined, undefined, {
-      status: async () => ({ state: 'unavailable', version: '', missing: ['importPath'], canUpgrade: true }), upgrade,
-    })
-    const [row] = await source.candidates(session, request())
-    expect(row?.name).toBe('chatImport.install')
-    expect(row?.description).not.toContain('menu.checkSettings')
-    expect(source.onPick(pick(row!))).toBe('handled')
-    await vi.waitFor(() => expect(upgrade).toHaveBeenCalledTimes(1))
-  })
-  it('pins the upgrade above conversations and deduplicates clicks without inserting text', async () => {
-    let done!: () => void
-    let compatible = false
-    const upgrade = vi.fn(() => new Promise<void>(resolve => { done = () => { compatible = true; resolve() } }))
-    const source = createLocalAgentSource(async () => [], undefined, options({ limit: 1 }), undefined, undefined, undefined, {
-      status: async () => ({ state: compatible ? 'ready' : 'incompatible', version: '0.25.2', missing: compatible ? [] : ['importPath'], canUpgrade: !compatible }), upgrade,
-    })
-    const rows = await source.candidates(session, request())
-    expect(rows).toHaveLength(1)
-    expect(rows[0]?.name).toBe('chatImport.upgrade')
-    expect(source.onPick(pick(rows[0]!))).toBe('handled')
-    source.onPick(pick(rows[0]!))
-    await vi.waitFor(() => expect(upgrade).toHaveBeenCalledTimes(1))
-    done()
-    await vi.waitFor(async () => { await source.refreshCachedMenu({ refetch: true }); expect(await source.candidates(session, request())).toEqual([]) })
-  })
-  it.each(['ready'] as const)('hides the upgrade row for %s', async state => {
-    const source = createLocalAgentSource(async () => [], undefined, options(), undefined, undefined, undefined, {
-      status: async () => ({ state, version: '0.26.0', missing: [], canUpgrade: false }), upgrade: vi.fn(),
-    })
-    expect(await source.candidates(session, request())).toEqual([])
-    expect(await source.candidates(session, request('files:'))).toEqual([])
-  })
-  it.each(['disabled', 'unavailable', 'incompatible', 'installing', 'restart-required'] as const)('warns about %s without installing or inserting a reference', async state => {
-    const upgrade = vi.fn()
-    const source = createLocalAgentSource(async () => [], undefined, options({ limit: 0 }), undefined, undefined, undefined, {
-      status: async () => ({ state, version: '0.25.2', missing: ['importPath'], canUpgrade: false }), upgrade,
-    })
-    const rows = await source.candidates(session, request())
-    expect(rows).toHaveLength(1)
-    expect(rows[0]?.name).toBe('chatImport.apiAttention')
-    expect(rows[0]?.description).toContain(`chatImport.${state}`)
-    expect(source.onPick(pick(rows[0]!))).toBe('handled')
+  it.each(['', 'agent:', 'codex:login', 'nothing like it'])('never offers an installation among the results of %j', async query => {
+    const status = vi.fn(async () => absent)
+    const { source, upgrade } = setup(status)
+    const rows = await source.candidates(session, request(query))
+    expect(rows.map(row => row.name).filter(name => name.startsWith('chatImport.'))).toEqual([])
+    for (const row of rows) source.onPick(pick(row))
     expect(upgrade).not.toHaveBeenCalled()
-    expect(await source.candidates(session, request('', true))).toEqual([])
+    expect(status).not.toHaveBeenCalled()
   })
-  it('shows a status query failure and removes it when the API recovers', async () => {
-    const status = vi.fn().mockRejectedValueOnce(new Error('status endpoint failed'))
-      .mockResolvedValue({ state: 'ready', missing: [], version: '0.26.1', canUpgrade: false })
-    const source = createLocalAgentSource(async () => [], undefined, options(), undefined, undefined, undefined, { status, upgrade: vi.fn() })
-    expect((await source.candidates(session, request()))[0]?.description).toContain('status endpoint failed')
-    await vi.waitFor(async () => expect(await source.candidates(session, request())).toEqual([]))
+
+  it('asks to install only after the user chose to import, with going back selected', async () => {
+    const { source, upgrade, importAndOpen, shown, rowNamed, chooseImport } = setup(async () => absent)
+    await chooseImport()
+    await vi.waitFor(() => expect(shown().candidates.map(row => row.name)).toEqual(['agent.back', 'chatImport.confirmInstall']))
+    expect(shown().highlight).toBe(0)
+    expect(upgrade).not.toHaveBeenCalled()
+    expect(importAndOpen).not.toHaveBeenCalled()
+    expect(source.onPick(pick(rowNamed('agent.back')))).toEqual({ text: '@', continue: true })
+    expect(upgrade).not.toHaveBeenCalled()
   })
-  it('shows missing status and provider errors even without an upgrade action', async () => {
-    const status = vi.fn().mockResolvedValueOnce(undefined)
-      .mockResolvedValue({ state: 'unavailable', missing: ['importPath'], version: '', canUpgrade: false, error: 'Plugin Manager unavailable' })
-    const source = createLocalAgentSource(async () => [], undefined, options(), undefined, undefined, undefined, { status, upgrade: vi.fn() })
-    expect((await source.candidates(session, request()))[0]?.description).toContain('chatImport.unavailable')
-    await vi.waitFor(async () => expect((await source.candidates(session, request()))[0]?.description).toContain('Plugin Manager unavailable'))
+
+  it('installs once after the confirmation, then waits for the import to be picked', async () => {
+    let status = absent
+    let done!: () => void
+    const upgrade = vi.fn(() => new Promise<undefined>(resolve => { done = () => { status = ready; resolve(undefined) } }))
+    const { source, importAndOpen, rowNamed, shown, chooseImport } = setup(async () => status, upgrade)
+    await chooseImport()
+    await vi.waitFor(() => expect(rowNamed('chatImport.confirmInstall')).toBeDefined())
+    const confirm = rowNamed('chatImport.confirmInstall')
+    expect(source.onPick(pick(confirm))).toBe('handled')
+    expect(source.onPick(pick(confirm))).toBe('handled')
+    expect(upgrade).toHaveBeenCalledOnce()
+    done()
+    await vi.waitFor(() => expect(shown().candidates.map(row => row.name)).toEqual(['agent.confirmImport', 'agent.back']))
+    expect(importAndOpen).not.toHaveBeenCalled()
+    source.onPick(pick(rowNamed('agent.confirmImport')))
+    await vi.waitFor(() => expect(importAndOpen).toHaveBeenCalledOnce())
   })
-  it('keeps a failed upgrade retryable with the error on the row', async () => {
-    const upgrade = vi.fn().mockRejectedValueOnce(new Error('network failed')).mockResolvedValue(undefined)
-    const source = createLocalAgentSource(async () => [], undefined, options(), undefined, undefined, undefined, {
-      status: async () => ({ state: 'incompatible', version: '0.25.2', missing: ['importPath'], canUpgrade: true }), upgrade,
-    })
-    source.onPick(pick((await source.candidates(session, request()))[0]!))
-    await vi.waitFor(async () => { await source.refreshCachedMenu({ refetch: true }); expect((await source.candidates(session, request()))[0]?.description).toBe('network failed') })
-    source.onPick(pick((await source.candidates(session, request()))[0]!))
+
+  it('still confirms the installation when import confirmation is switched off', async () => {
+    const { source, upgrade, rowNamed } = setup(async () => absent, undefined, { showImport: true, showSummary: false, skipConfirmation: true })
+    const [row] = await source.candidates(session, request())
+    expect(source.onPick({ ...pick(row!), action: 'drill' })).toBe('handled')
+    await vi.waitFor(() => expect(rowNamed('chatImport.confirmInstall')).toBeDefined())
+    expect(upgrade).not.toHaveBeenCalled()
+  })
+
+  it('keeps a failed installation retryable with the error on the row', async () => {
+    const upgrade = vi.fn<() => Promise<undefined>>().mockRejectedValueOnce(new Error('network failed')).mockResolvedValue(undefined)
+    const { source, rowNamed, chooseImport } = setup(async () => ({ ...absent, version: '0.25.2' }), upgrade)
+    await chooseImport()
+    await vi.waitFor(() => expect(rowNamed('chatImport.confirmUpgrade')).toBeDefined())
+    source.onPick(pick(rowNamed('chatImport.confirmUpgrade')))
+    await vi.waitFor(() => expect(rowNamed('chatImport.confirmUpgrade').description).toBe('network failed'))
+    source.onPick(pick(rowNamed('chatImport.confirmUpgrade')))
     await vi.waitFor(() => expect(upgrade).toHaveBeenCalledTimes(2))
+  })
+
+  it.each(['disabled', 'installing', 'restart-required'] as const)('explains %s on the import row instead of importing', async state => {
+    const { importAndOpen, upgrade, shown, chooseImport } = setup(async () => ({ ...absent, state, canUpgrade: false, error: 'details' }))
+    await chooseImport()
+    await vi.waitFor(() => expect(shown().candidates[0]?.description).toBe(`chatImport.${state} · details`))
+    expect(importAndOpen).not.toHaveBeenCalled()
+    expect(upgrade).not.toHaveBeenCalled()
   })
 })

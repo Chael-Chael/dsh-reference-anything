@@ -1,8 +1,11 @@
-import { normalize } from 'node:path'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, normalize } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { ReferenceAnythingRemote } from '../src/host.ts'
-import { LocalAgentRemote } from '../src/sources/local-agent/remote.ts'
+import { LocalAgentRemote, agentMatchText } from '../src/sources/local-agent/remote.ts'
+import { filterAgentCatalog } from '../src/client/catalog.ts'
 import { CloudDriveRemote } from '../src/sources/cloud-drive/remote.ts'
 import { mountRemote } from '../src/remote-mount.ts'
 import { DRIVE_TYPERT_MANIFEST } from '../src/typert.ts'
@@ -36,6 +39,28 @@ describe('external conversation Remote availability', () => {
     expect(rows.every(row => !row.importStatus && row.referenceId)).toBe(true)
     expect((await remote.agentStats(signal)).find(row => row.agent === 'codex')).toMatchObject({ conversations: 2, readable: true })
   })
+  it('neither scans nor counts Agents that are off, not even a configured extra folder', async () => {
+    const { ctx, preferences, scanDiscover, remote, signal, agent } = setup()
+    await preferences.update({ ...preferences.get(), enabledAgents: ['claude-code'] })
+    const importScan = vi.fn(async (_input: { format: string }) => ({ sessions: [], warnings: [] }))
+    ctx.provide('chatImport', { scanDiscover: importScan })
+    await remote.warm(signal)
+    await remote.agentSearch(agent, { query: '', limit: 100 }, signal)
+    const stats = await remote.agentStats(signal)
+    expect(new Set([...scanDiscover.mock.calls, ...importScan.mock.calls].map(([input]) => input.format))).toEqual(new Set(['claude']))
+    expect(stats.find(row => row.agent === 'codex')).toMatchObject({ conversations: 0 })
+    expect(stats.find(row => row.agent === 'codex')).not.toHaveProperty('error')
+  })
+  it('tells whether the folder of an Agent that is off exists', async () => {
+    const { preferences, remote, signal } = setup()
+    const directory = mkdtempSync(join(tmpdir(), 'ref-agent-off-'))
+    try {
+      await preferences.update({ ...preferences.get(), enabledAgents: [], agentDirectories: { trae: directory, vibe: join(directory, 'missing') } })
+      const stats = await remote.agentStats(signal)
+      expect(stats).toHaveLength(38)
+      expect(stats.find(row => row.agent === 'trae')).toMatchObject({ conversations: 0, detected: true })
+    } finally { rmSync(directory, { recursive: true }) }
+  })
   it('filters category before scanning, deduplicates custom paths and respects disabled sources', async () => {
     const { scanDiscover, remote, signal, agent } = setup()
     await remote.agentSearch(agent, { query: '', kind: 'codex', limit: 2 }, signal)
@@ -68,6 +93,22 @@ describe('external conversation Remote availability', () => {
     await expect(remote.agentImport(agent, { id: rows[1]!.id }, signal)).resolves.toBe('new-session')
     expect(importPath).toHaveBeenCalledWith({ format: 'codex', path: '/test/readable', sessionIds: ['readable'] }, signal)
   })
+  it('lets a session of the same workspace import a row from a shared catalog, and nothing it cannot see', async () => {
+    const { ctx, remote, signal, agent } = setup()
+    const importPath = vi.fn(async () => ({ mode: 'single', status: 'imported', sessionId: 'new-session' }))
+    ctx.provide('chatImport', { importPath })
+    ;(ctx.get('referenceLocalAgents') as unknown as { referenceForDiscovered(): Promise<undefined> }).referenceForDiscovered = async () => undefined
+    const catalog = await remote.agentCatalog(agent, signal)
+    const row = catalog.items.find(item => item.label === 'readable')!
+    // A new session in the same workspace picks a row it never searched for itself.
+    const sibling = { session: { header: { id: 'sibling', cwd: '/project' } } } as never
+    await expect(remote.agentImport(sibling, { id: row.id }, signal)).resolves.toBe('new-session')
+    // Outside the workspace the row is not visible, and a forged id never is.
+    const elsewhere = { session: { header: { id: 'elsewhere', cwd: '/other' } } } as never
+    await expect(remote.agentImport(elsewhere, { id: row.id }, signal)).rejects.toThrow('expired')
+    await expect(remote.agentImport(sibling, { id: 'scan:forged' }, signal)).rejects.toThrow('expired')
+    expect(importPath).toHaveBeenCalledTimes(1)
+  })
   it('keeps references when the optional API fails and surfaces local scan errors', async () => {
     const { ctx, remote, scanDiscover, signal, agent } = setup()
     ctx.provide('chatImport', { scanDiscover: async () => { throw new Error('plugin failed') } })
@@ -75,6 +116,31 @@ describe('external conversation Remote availability', () => {
     scanDiscover.mockRejectedValue(new Error('Permission denied'))
     const rows = await remote.agentSearch(agent, { query: '', kind: 'codex', limit: 2 }, signal)
     expect(rows.every(row => row.kind === 'scan-warning' && row.warning === 'Permission denied')).toBe(true)
+  })
+
+  it('serves a catalog whose local filter matches the Host search, with stable import ids', async () => {
+    const { ctx, remote, signal, agent } = setup()
+    // Import-only rows: their `scan:` ids must survive a second listing.
+    ;(ctx.get('referenceLocalAgents') as unknown as { referenceForDiscovered(): Promise<undefined> }).referenceForDiscovered = async () => undefined
+    const first = await remote.agentCatalog(agent, signal)
+    expect(first.complete).toBe(true)
+    expect(first.items.map(row => row.match)).toEqual(['read-error\n/test/read-error', 'readable\n/test/readable'])
+    for (const query of ['', 'read', '/test/readable', 'nothing']) {
+      const host = await remote.agentSearch(agent, { query, limit: 100 }, signal)
+      expect(filterAgentCatalog(first.items, query).map(row => row.id)).toEqual(host.map(row => row.id))
+    }
+    expect(first.items.every(row => row.importOnly && row.id.startsWith('scan:'))).toBe(true)
+    expect((await remote.agentCatalog(agent, signal)).items.map(row => row.id)).toEqual(first.items.map(row => row.id))
+    expect(agentMatchText({ title: 'A', project: null, sourcePath: '/P' })).toBe('a\n/p')
+  })
+
+  it('warms the transcript and import-status scans once mounted', async () => {
+    const { ctx, scanDiscover, remote } = setup()
+    const importScan = vi.fn(async () => ({ sessions: [], warnings: [] }))
+    ctx.provide('chatImport', { scanDiscover: importScan })
+    await remote.warm(new AbortController().signal)
+    expect(scanDiscover.mock.calls.map(([input]) => input)).toEqual(expect.arrayContaining([{ format: 'codex', path: '/custom' }, { format: 'codex' }, { format: 'claude' }]))
+    expect(importScan).toHaveBeenCalled()
   })
 
   it('imports a local transcript through chatImport and returns its DSH session', async () => {

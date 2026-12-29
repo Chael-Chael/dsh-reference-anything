@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import type { PathLike } from 'node:fs'
 import { createServer as createTcpServer } from 'node:net'
-import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -14,8 +14,8 @@ import { isGlobalUnicastIPv6, OpenListDriveProvider, pinnedRawRequest, validateR
 import { decodeDriveId, encodeDriveId, normalizeOpenListPath } from '../src/sources/cloud-drive/registry.ts'
 import { authenticateOpenList, installOpenList, ManagedOpenListRuntime, OpenListHostClient, OPENLIST_FIXED_VERSION, OPENLIST_RELEASE, parseRandomAdminPassword, recoverInterruptedReplacement, selectOpenListAsset, validateOpenListEndpoint, verifyOpenListAsset, writeManagedOpenListConfig, writeOpenListCredentials } from '../src/openlist/host.ts'
 import { OpenListService, repairRecoveryCredentials } from '../src/openlist/index.ts'
+import { removeTemp } from './helpers/temp.ts'
 
-const removeTemporaryRoot = (root: string) => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 
 describe('OpenList drive reference ids', () => {
   it('uses a versioned base64url JSON payload and normalizes absolute paths', () => {
@@ -313,7 +313,7 @@ describe('OpenList host controls', () => {
       const modes: Array<[string, number]> = []
       const installed = await installOpenList(root, { version: OPENLIST_FIXED_VERSION, assets: [{ platform: 'linux', arch: 'x64', url: 'https://example.test/openlist', sha256: hash, archive: 'zip', binary: 'openlist' }] }, { fetch: async () => new Response(bytes as unknown as BodyInit), chmod: async (path, mode) => { modes.push([String(path), Number(mode)]); await import('node:fs/promises').then(fs => fs.chmod(path, mode)) } }, 'linux', 'x64')
       expect(modes.some(([path, mode]) => path.includes('.openlist-') && mode === 0o700)).toBe(true)
-    } finally { await removeTemporaryRoot(root) }
+    } finally { await removeTemp(root) }
   })
   it('recovers a Windows executable missing after an interrupted two-move replacement', async () => {
     const root = await mkdtemp(join(tmpdir(), 'openlist-recover-')); const target = join(root, 'openlist.exe'); const backup = join(root, '.openlist.exe.replacement-backup'); const marker = join(root, '.openlist.exe.replacement-pending')
@@ -322,7 +322,7 @@ describe('OpenList host controls', () => {
       await recoverInterruptedReplacement(target, backup, marker, {}, true)
       expect(await readFile(target, 'utf8')).toBe('known-good')
       await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' })
-    } finally { await removeTemporaryRoot(root) }
+    } finally { await removeTemp(root) }
   })
   it('does not recover marker and backup owned by a live Windows replacement transaction', async () => {
     const root = await mkdtemp(join(tmpdir(), 'openlist-live-replace-'))
@@ -352,7 +352,7 @@ describe('OpenList host controls', () => {
       expect(await readFile(target, 'utf8')).toBe('new-binary')
       await expect(readFile(backup)).rejects.toMatchObject({ code: 'ENOENT' })
       await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' })
-    } finally { await removeTemporaryRoot(root) }
+    } finally { await removeTemp(root) }
   })
   it('keeps the rollback backup when Windows commit-marker cleanup fails', async () => {
     const root = await mkdtemp(join(tmpdir(), 'openlist-marker-failure-'))
@@ -377,7 +377,7 @@ describe('OpenList host controls', () => {
       await expect(transaction.finish(false)).resolves.toBeUndefined()
       expect(await readFile(target, 'utf8')).toBe('old-binary')
       await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' })
-    } finally { await removeTemporaryRoot(root) }
+    } finally { await removeTemp(root) }
   })
   it('commits durably before best-effort Windows backup cleanup and removes the stale backup later', async () => {
     const root = await mkdtemp(join(tmpdir(), 'openlist-backup-cleanup-'))
@@ -406,7 +406,7 @@ describe('OpenList host controls', () => {
       await recoverInterruptedReplacement(target, backup, marker, {}, true)
       await expect(readFile(backup)).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await readFile(target, 'utf8')).toBe('new-binary')
-    } finally { await removeTemporaryRoot(root) }
+    } finally { await removeTemp(root) }
   })
   it('returns sanitized mount shapes and never exposes authorization', async () => {
     const client = new OpenListHostClient({ endpoint: 'http://127.0.0.1:5244', token: 'do-not-leak' }, { fetch: async () => json({ code: 200, data: { content: [{ id: 4, name: 'disk', driver: 'S3', disabled: false, password: 'secret' }] } }) })
@@ -571,15 +571,12 @@ describe('OpenList host controls', () => {
     await service.removeMount('1'); expect(service.credentialGeneration()).toBe(initial + 3)
     expect((await service.credentials())?.generation).toBe(initial + 3)
   })
-  it('retries an admin request once with refreshed managed credentials', async () => {
+  it.each([
+    ['an HTTP 401', () => new Response('', { status: 401 })],
+    ['an official HTTP-200 code-401 envelope', () => json({ code: 401, message: 'expired' })],
+  ])('retries an admin request once with refreshed managed credentials after %s', async (_name, refusal) => {
     const headers: string[] = []
-    const client = new OpenListHostClient({ endpoint: 'http://localhost:5244', token: 'expired' }, { fetch: async (_url, init) => { headers.push(new Headers(init?.headers).get('authorization') ?? ''); return headers.length === 1 ? new Response('', { status: 401 }) : json({ code: 200, data: {} }) } }, async () => ({ endpoint: 'http://localhost:5244', token: 'fresh', mode: 'managed' }))
-    await client.connect()
-    expect(headers).toEqual(['expired', 'fresh'])
-  })
-  it('retries an official HTTP-200 code-401 admin envelope once', async () => {
-    const headers: string[] = []
-    const client = new OpenListHostClient({ endpoint: 'http://localhost:5244', token: 'expired' }, { fetch: async (_url, init) => { headers.push(new Headers(init?.headers).get('authorization') ?? ''); return headers.length === 1 ? json({ code: 401, message: 'expired' }) : json({ code: 200, data: {} }) } }, async () => ({ endpoint: 'http://localhost:5244', token: 'fresh', mode: 'managed' }))
+    const client = new OpenListHostClient({ endpoint: 'http://localhost:5244', token: 'expired' }, { fetch: async (_url, init) => { headers.push(new Headers(init?.headers).get('authorization') ?? ''); return headers.length === 1 ? refusal() : json({ code: 200, data: {} }) } }, async () => ({ endpoint: 'http://localhost:5244', token: 'fresh', mode: 'managed' }))
     await client.connect()
     expect(headers).toEqual(['expired', 'fresh'])
   })
@@ -627,6 +624,11 @@ describe('OpenList host controls', () => {
   })
   it('fails closed if credential permissions cannot be secured', async () => {
     await expect(writeOpenListCredentials({ endpoint: 'http://localhost:5244', token: 'secret' }, '/data/credentials.json', { mkdir: async () => undefined, writeFile: async () => undefined, chmod: async () => { throw new Error('chmod') }, securePermissions: async () => { throw new Error('acl') } })).rejects.toThrow(/Could not secure/)
+    const removed: string[] = []
+    let calls = 0
+    const failsOnFile = async () => { if (++calls > 1) throw new Error('acl') }
+    await expect(writeOpenListCredentials({ endpoint: 'http://localhost:5244', token: 'secret' }, '/data/credentials.json', { mkdir: async () => undefined, writeFile: async () => undefined, chmod: failsOnFile, securePermissions: failsOnFile, unlink: async path => { removed.push(String(path)) } })).rejects.toThrow(/Could not secure/)
+    expect(removed).toEqual([expect.stringContaining('.credentials-')])
   })
   it('rejects malformed existing config and leaves it unreplaced', async () => {
     const writes = vi.fn(async () => undefined)

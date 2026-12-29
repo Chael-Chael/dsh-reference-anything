@@ -1,0 +1,29 @@
+[
+  {
+    "title": "设置页就是 @ 菜单",
+    "description": "拖动分组调整顺序，点 **×** 拿掉，点底部的名称加回来。每组显示几条可以直接输入，留空则全部显示。",
+    "en": {
+      "title": "The settings page is your @ menu",
+      "description": "Drag groups to reorder them, click **×** to remove one, and click a name at the bottom to add it back. Type how many rows each group shows, or leave the box empty to show all.",
+      "alt": "Adjust the @ menu right on the settings page: drag to reorder, remove and add groups, change the rows per group; sample content"
+    },
+    "media": "demos/settings-menu.gif",
+    "alt": "在设置页直接调整 @ 菜单：拖动排序、拿掉和加回分组、改每组条数；使用示例内容"
+  },
+  {
+    "title": "网页对话更少依赖浏览器",
+    "description": "DeepSeek 和 Kimi 点 **连接账号** 后可以在后台读取，凭据保存在系统密钥库。\n\n新增 **Qwen**、**千问** 和 **豆包**，需要先连接账号。",
+    "en": {
+      "title": "Web chats depend less on the browser",
+      "description": "After you click **Connect account**, DeepSeek and Kimi are read in the background, with the sign-in kept in the OS keyring.\n\n**Qwen**, **Qianwen** and **Doubao** are new; connect the account first."
+    }
+  },
+  {
+    "title": "升级后有什么不同",
+    "description": "没有调整过分组顺序的，会换成新的默认顺序：文件和本地 Agent 在前。你自己改过的设置会保留。\n\n导入会话需要 **Chat Import 0.27.3** 或更新兼容版本。",
+    "en": {
+      "title": "What changes after upgrading",
+      "description": "If you never changed the group order, you get the new default with files and local Agents first. Settings you changed are kept.\n\nImporting sessions requires **Chat Import 0.27.3** or a compatible newer version."
+    }
+  }
+]

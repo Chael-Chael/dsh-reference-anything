@@ -1,10 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error The shipped OpenCLI adapter is JavaScript and intentionally has no declaration bundle.
 import { ATTACHMENT_SCRIPT, registerProvider } from '../opencli-plugin/common.js'
+import { removeTemp } from './helpers/temp.ts'
 
 type AttachmentResult = {
   ok: boolean
@@ -100,6 +101,20 @@ async function runAttachment(
 }
 
 describe('OpenCLI attachment browser streaming', () => {
+  it('fetches a declared file host without cookies and still refuses other origins', async () => {
+    const harness = response([[1, 2]])
+    const fetchImpl = vi.fn(async () => harness.response)
+    const args = { origin: 'https://chat.deepseek.com', fileOrigins: ['https://files.deepseeksvc.com'], maxBytes: 5 }
+    const result = await runAttachment(fetchImpl, { ...args, locator: 'https://files.deepseeksvc.com/api/file?file_id=f&state=s&ty=r' })
+    expect(Buffer.from(result.base64 || '', 'base64')).toEqual(Buffer.from([1, 2]))
+    expect(fetchImpl).toHaveBeenCalledWith('https://files.deepseeksvc.com/api/file?file_id=f&state=s&ty=r', { credentials: 'omit', redirect: 'error' })
+    fetchImpl.mockClear()
+    expect(await runAttachment(fetchImpl, { ...args, locator: 'https://evil.example/file' })).toMatchObject({ ok: false, message: 'cross-origin locator refused' })
+    expect(await runAttachment(fetchImpl, { origin: 'https://chat.deepseek.com', maxBytes: 5, locator: 'https://files.deepseeksvc.com/api/file' }))
+      .toMatchObject({ ok: false, message: 'cross-origin locator refused' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it('streams a boundary-sized payload without Content-Length or arrayBuffer()', async () => {
     const harness = response([[1, 2], [3, 4, 5]])
     const result = await runAttachment(vi.fn(async () => harness.response))
@@ -146,16 +161,6 @@ describe('OpenCLI attachment browser streaming', () => {
     expect(harness.read).toHaveBeenCalledTimes(2)
     expect(harness.cancel).not.toHaveBeenCalled()
     expect(harness.releaseLock).toHaveBeenCalledTimes(1)
-  })
-
-  it('refuses cross-origin locators before fetching', async () => {
-    const fetchImpl = vi.fn()
-    const result = await runAttachment(fetchImpl, {
-      locator: 'https://evil.example/file', origin: 'https://example.test', maxBytes: 5,
-    })
-
-    expect(result).toMatchObject({ ok: false, message: 'cross-origin locator refused' })
-    expect(fetchImpl).not.toHaveBeenCalled()
   })
 
   it('refuses a cross-origin final response and cancels its body', async () => {
@@ -228,7 +233,7 @@ describe('OpenCLI attachment account authorization', () => {
       expect(page.evaluate).toHaveBeenCalledTimes(3)
       expect(page.closeTab).toHaveBeenCalledOnce()
     } finally {
-      await rm(directory, { recursive: true, force: true })
+      await removeTemp(directory)
     }
   })
 
@@ -253,7 +258,7 @@ describe('OpenCLI attachment account authorization', () => {
       await expect(readFile(output)).resolves.toEqual(marker)
       expect(page.closeTab).toHaveBeenCalledOnce()
     } finally {
-      await rm(directory, { recursive: true, force: true })
+      await removeTemp(directory)
     }
   })
 
@@ -281,7 +286,7 @@ describe('OpenCLI attachment account authorization', () => {
       await expect(readFile(output)).resolves.toEqual(marker)
       expect(page.closeTab).toHaveBeenCalledOnce()
     } finally {
-      await rm(directory, { recursive: true, force: true })
+      await removeTemp(directory)
     }
   })
 })

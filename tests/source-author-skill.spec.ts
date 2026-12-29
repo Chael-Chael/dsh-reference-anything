@@ -8,11 +8,13 @@ describe('reference-source-author skill', () => {
     expect(skill.description).toMatch(/reference source/u)
     expect(skill.content).not.toMatch(/\{\{\w+\}\}/u)
     expect(skill.content).toContain('dsh plugin --profile web add')
-    expect(skill.content).toContain('@deepseek-ai/dsh-typert-protocol@9.9.9')
+    expect(skill.content).toContain('@deepseek-ai/cordis@9.9.9')
     expect(skill.content).toMatch(/[\\/]home[\\/]u[\\/]\.dsh[\\/]plugins/u)
     expect(skill.content).not.toMatch(/^---$/mu)
-    for (const file of ['package.json', 'cordis.patch.yml', 'src/contract.ts', 'src/index.ts', 'src/client.ts']) expect(skill.content).toContain(`### \`${file}\``)
+    for (const file of ['package.json', 'cordis.patch.yml', 'src/index.ts', 'src/client.ts']) expect(skill.content).toContain(`### \`${file}\``)
     expect(skill.content).toContain('ctx.references.registerPlugin(defineReferenceSource(')
+    expect(skill.content).toContain('defineReferenceGroup({')
+    expect(skill.content).not.toContain('TypertRemoteService')
   })
 
   it('leaves placeholders readable when the profile is unknown', () => {

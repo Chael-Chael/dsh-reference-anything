@@ -38,7 +38,7 @@
 ## P1/P2 已完成及证据
 
 - 新增 `src/settings.ts`（存储域 `reference_anything_sources`）；各来源设置模块：`sources/local-agent/settings.ts`、`sources/cloud-drive/settings.ts`、`local-plugin-settings.ts`、`menu-settings.ts`。
-- local-agent 不再通过 web-chat 读取设置；扫描/内置发现由新配置 `discovery`（默认 `scanner`）决定，不再取决于 web-chat 是否存在。
+- local-agent 不再通过 web-chat 读取设置；会话发现始终使用内置扫描器，不取决于 web-chat 是否存在。当时新增的配置 `discovery` 已于 2026-12-28 移除；旧配置里的 `builtin` 只记一条提示，不影响加载。
 - 服务端强制：`enabledProviders`（web-chat list/search/read）、`enabledMounts`（cloud-drive list/pickerList/read/attachment）、插件过滤（local-plugin list/read）。
 - `host.ts` 的 `settingsGet/settingsUpdate` 由各来源设置组合/拆分，客户端暂不改。
 - 测试：新增 `tests/source-settings.spec.ts`、`tests/web-chat-providers.spec.ts`、`cloud-drive-source.spec.ts` 挂载开关用例；`npm run check` 退出码 0，1198 passed / 8 skipped。

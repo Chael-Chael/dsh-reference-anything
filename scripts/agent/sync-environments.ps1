@@ -3,6 +3,10 @@ $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $dshRoot = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:USERPROFILE '.dsh' }
 $desktopExe = 'D:\Coding\dsh\DeepSeek Harness.exe'
+# Reading Path opens each process, which takes tens of seconds with hundreds running: narrow by name first.
+function Get-DesktopProcess {
+    Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($desktopExe)) -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $desktopExe }
+}
 $cli = Join-Path $env:APPDATA 'npm\node_modules\@deepseek-ai\dsh\lib\bin.js'
 $nodeExe = (Get-Command node.exe).Source
 $workspace = Join-Path $repo '.codex-tmp\agent-browser-test\workspace'
@@ -46,7 +50,7 @@ if ($doWeb) {
         if ($listener.OwningProcess -notin $testProcesses.ProcessId) { throw 'Port 3081 belongs to another process; will not stop it' }
     }
 }
-$desktopProcesses = if ($doDesktop) { @(Get-Process | Where-Object { $_.Path -eq $desktopExe }) } else { @() }
+$desktopProcesses = if ($doDesktop) { @(Get-DesktopProcess) } else { @() }
 if ($InspectOnly) {
     [pscustomobject]@{ Repository = $repo; Targets = $Targets; TestPids = $testProcesses.ProcessId; DesktopPids = $desktopProcesses.Id; Port = 3081 } | ConvertTo-Json
     exit 0
@@ -59,14 +63,7 @@ if (Test-Path -LiteralPath $instancesPath) {
     (Get-Content -LiteralPath $instancesPath -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $instances[$_.Name] = $_.Value }
 }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-if ($doDesktop) {
-    foreach ($process in $desktopProcesses) { $null = $process.CloseMainWindow() }
-    if ($desktopProcesses.Count) {
-        Wait-Process -Id $desktopProcesses.Id -Timeout 8 -ErrorAction SilentlyContinue
-        # Tray processes can survive closing the last window; match exact executable only.
-        Get-Process | Where-Object { $_.Path -eq $desktopExe } | Stop-Process -Force
-    }
-}
+# Web starts first so its cold start overlaps the wait for Desktop to close.
 if ($doWeb) {
     foreach ($process in $testProcesses) { Stop-Process -Id $process.ProcessId }
     $stdout = Join-Path $logs "web-$stamp.stdout.log"
@@ -74,11 +71,19 @@ if ($doWeb) {
     $web = Start-Process -FilePath $nodeExe -ArgumentList "`"$cli`" --profile agent-browser-test --host 127.0.0.1 --port 3081 --no-open" -WorkingDirectory $workspace -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
 }
 if ($doDesktop) {
+    foreach ($process in $desktopProcesses) { $null = $process.CloseMainWindow() }
+    if ($desktopProcesses.Count) {
+        Wait-Process -Id $desktopProcesses.Id -Timeout 8 -ErrorAction SilentlyContinue
+        # Tray processes can survive closing the last window; match exact executable only.
+        Get-DesktopProcess | Stop-Process -Force
+    }
     $desktop = Start-Process -FilePath $desktopExe -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs "desktop-$stamp.stdout.log") -RedirectStandardError (Join-Path $logs "desktop-$stamp.stderr.log") -PassThru
 }
 if ($doWeb) {
     $ready = $false
-    for ($attempt = 0; $attempt -lt 45; $attempt++) {
+    # A cold start after a build can take about a minute before the port answers.
+    $deadline = (Get-Date).AddSeconds(150)
+    while ((Get-Date) -lt $deadline) {
         $web.Refresh()
         if ($web.HasExited) { throw "Web exited: inspect $stderr" }
         try {
@@ -93,7 +98,7 @@ if ($doWeb) {
     $instances.WebPid = $web.Id; $instances.Url = 'http://127.0.0.1:3081/'; $instances.LoginLog = $stdout; $instances.ErrorLog = $stderr
 }
 if ($doDesktop) {
-    if (-not (Get-Process | Where-Object { $_.Path -eq $desktopExe })) { throw 'Desktop did not remain running' }
+    if (-not (Get-DesktopProcess)) { throw 'Desktop did not remain running' }
     $instances.DesktopPid = $desktop.Id
 }
 $instances.Refreshed = $Targets; $instances.Acceptance = 'NOT_RUN'

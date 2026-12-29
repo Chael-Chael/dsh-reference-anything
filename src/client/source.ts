@@ -5,11 +5,11 @@ import type { FileReferenceCandidate } from '@deepseek-ai/dsh-file-reference/typ
 import type { SessionReferenceMentionCandidate } from '@deepseek-ai/dsh-session-reference/types'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {
-  CandidateRequest, ClientSessionContext, InputTriggerCandidate, InputTriggerSource, TokenSpan,
+  CandidateRequest, ClientSessionContext, InputTriggerCandidate, InputTriggerSource, ReferenceInsert, TokenSpan,
 } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
-import { defaultPickerSettings, pickerSourceSchema, type AgentActionsSettings, type LocalAgent, type ChatProvider, type PickerDisplayMode } from '../wire.ts'
+import { defaultPickerSettings, pickerRows, pickerSourceSchema, type AgentActionsSettings, type LocalAgent, type ChatProvider, type PickerDisplayMode } from '../wire.ts'
 import { healthAttention, setupReady } from './health.ts'
 import { parseProviderQuery } from '../search.ts'
 import { encodeReferenceUri } from '../uri-codec.ts'
@@ -20,6 +20,7 @@ import {
 } from './provider-icons.tsx'
 import type { REFERENCE_ANYTHING_NS } from './locale.ts'
 import type { MenuViewportAnchor, PickerMenuActionGuard, PickerMenuUpdater } from './menu-update.ts'
+import { now, queryTimingEnabled, reportQueryTiming } from './query-timing.ts'
 
 const LABEL: Record<ChatProvider, string> = {
   chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', deepseek: 'DeepSeek', grok: 'Grok', kimi: 'Kimi', qwen: 'Qwen', qianwen: '千问', doubao: '豆包',
@@ -110,6 +111,8 @@ export interface PickerSourceOptions {
   /** Source-specific aliases mapped back to the concrete provider/kind. */
   sourceAliasTargets?: Readonly<Record<string, string>>
   displayMode: PickerDisplayMode
+  /** `limit` is literal even when it equals the stored default. */
+  exactRows?: boolean
   /** Replaces one cached source group without re-tracking the Composer input. */
   updateMenu?: PickerMenuUpdater
   /** Prevents native handled picks for this source from unmounting the menu. */
@@ -127,6 +130,10 @@ export interface ConversationSourceActions {
   health?(): Health | undefined
   healthCheck?(): { pending: boolean; error?: string }
   sync(): Promise<void> | void
+  /** Why a sync cannot work yet: nothing is connected, or a missing part. Undefined when it can run. */
+  missing?(): 'platform' | 'setup' | undefined
+  /** Open the connection steps. */
+  connect?(): void
   status(): SyncStatus | undefined
   lastSyncedAt(): string | undefined
   lastSourceResult(): { success: number; total: number } | undefined
@@ -159,11 +166,27 @@ export interface SearchDebounce<V> {
   run(query: string, signal: AbortSignal, fetch: () => Promise<readonly V[]>): Promise<readonly V[]>
 }
 
-export function createSearchDebounce<V>(): SearchDebounce<V> {
+export function createSearchDebounce<V>(source = 'search'): SearchDebounce<V> {
   return {
     async run(query, signal, fetch) {
-      if (query.trim() && !await settle(SEARCH_DEBOUNCE_MS, signal)) return []
-      return fetch()
+      if (!queryTimingEnabled()) {
+        if (query.trim() && !await settle(SEARCH_DEBOUNCE_MS, signal)) return []
+        return fetch()
+      }
+      const start = now()
+      if (query.trim() && !await settle(SEARCH_DEBOUNCE_MS, signal)) {
+        reportQueryTiming({ source, query, debounceMs: now() - start, rows: 0, aborted: true })
+        return []
+      }
+      const fetched = now()
+      try {
+        const rows = await fetch()
+        reportQueryTiming({ source, query, debounceMs: fetched - start, fetchMs: now() - fetched, rows: rows.length, aborted: signal.aborted })
+        return rows
+      } catch (error) {
+        reportQueryTiming({ source, query, debounceMs: fetched - start, fetchMs: now() - fetched, rows: 0, aborted: true })
+        throw error
+      }
     },
   }
 }
@@ -191,14 +214,14 @@ type CandidateValue =
   | { kind: 'agent-resume'; reference: AgentReference }
   | { kind: 'agent-back' }
   | { kind: 'agent-warning' }
-  | { kind: 'agent-upgrade' }
+  | { kind: 'agent-install' }
   | { kind: 'drive'; reference: DriveReference }
   | { kind: 'drive-search' }
   | { kind: 'drive-folder'; path: string }
   | { kind: 'command'; name: string }
   | { kind: 'skill'; name: string }
   | { kind: 'plugin'; name: string; directory?: string }
-  | { kind: 'action'; action: 'sync' | 'expand' | 'collapse'; query?: string }
+  | { kind: 'action'; action: 'sync' | 'connect' | 'expand' | 'collapse'; query?: string }
 
 function encodeCandidate(value: CandidateValue): string { return JSON.stringify(value) }
 function decodeCandidate(value: string | undefined): CandidateValue | undefined {
@@ -259,6 +282,7 @@ export function createConversationSource(
         if (actions?.status()?.status !== 'running') void actions?.sync()
         return 'handled'
       }
+      if (value?.kind === 'action' && value.action === 'connect') { actions?.connect?.(); return 'handled' }
       if (value?.kind !== 'conversation') return undefined
       const reference = value.reference
       return {
@@ -282,6 +306,13 @@ export function createConversationSource(
 }
 
 function syncMenuCandidate(actions: ConversationSourceActions, t: T): InputTriggerCandidate {
+  const missing = actions.connect && actions.status()?.status !== 'running' ? actions.missing?.() : undefined
+  if (missing) return {
+    name: t('firstRun.menuConnect'),
+    description: missing === 'platform' ? undefined : healthAttention(actions.health?.(), t).join(' · '),
+    icon: candidateIcon(PICKER_ICON_MARKER.refresh),
+    value: encodeCandidate({ kind: 'action', action: 'connect' }),
+  }
   const presentation = syncMenuPresentation(actions.status(), actions.lastSyncedAt(), actions.lastSourceResult(), t)
   const health = actions.health?.()
   const check = actions.healthCheck?.()
@@ -415,55 +446,93 @@ export function createFileSource(
   return withDisplayPolicy(source, options, t)
 }
 
+/** Cold sessions read from the Host at once. */
+const HYDRATE_BATCH = 4
+
 export function createSessionSource(
   search: (sessionId: SessionId, query: string, signal: AbortSignal) => Promise<readonly SessionReferenceMentionCandidate[]>,
   t: T = fallback,
   options: PickerSourceOptions = { ...DEFAULT_SOURCE_OPTIONS, order: 20 },
   sessions?: Pick<ISessions, 'list'> & Partial<Pick<ISessions, 'refreshProjections'>>,
 ): RefreshablePickerSource {
+  const projectionsOf = (id: SessionId) => {
+    const snapshot = sessions?.list.getSnapshot()
+    return snapshot?.projectionsBySession?.[id]?.values ?? snapshot?.byId[id]?.projectionValues
+  }
+  const isCold = (id: SessionId): boolean => {
+    const snapshot = sessions?.list.getSnapshot()
+    return snapshot?.byId[id]?.projectionValues?.sessionListMetadata === undefined
+      && snapshot?.projectionsBySession?.[id]?.state !== 'ready'
+  }
+  const isBlank = (id: SessionId): boolean =>
+    (projectionsOf(id)?.sessionListMetadata?.blank ?? sessions?.list.getSnapshot().byId[id]?.blank) === true
+  const isChild = (id: SessionId, parent: SessionId): boolean => {
+    const summary = sessions?.list.getSnapshot().byId[id]
+    return summary?.origin === 'subagent' && summary.parentId === parent
+  }
+  const hydrate = (ids: readonly SessionId[]) => Promise.all(ids.map(id => sessions!.refreshProjections!(id)))
+  // Rows below the visible ones, read four at a time by one runner however many menus ask.
+  const waiting = new Set<SessionId>()
+  let draining = false
+  const hydrateLater = async (ids: readonly SessionId[]): Promise<void> => {
+    for (const id of ids) waiting.add(id)
+    if (draining) return
+    draining = true
+    let learned = false
+    try {
+      while (waiting.size > 0) {
+        const batch = [...waiting].slice(0, HYDRATE_BATCH)
+        for (const id of batch) waiting.delete(id)
+        await hydrate(batch).catch(() => undefined)
+        learned ||= batch.some(id => !isCold(id))
+      }
+    } finally { draining = false }
+    // Rows that cannot be read stay cold; republishing for them alone would never end.
+    if (learned) await published.refreshCachedMenu({ refetch: true })
+  }
   const source: InputTriggerSource = {
     trigger: '@', name: SESSION_SOURCE, order: options.order, showGroupTitle: false,
     async candidates(session, { query, quoted, signal }) {
       if (quoted === true) return []
       const scoped = scopedQuery(query, 'sessions', options.shortcut, options.shortcuts, options.prefixOnly)
       if (scoped === undefined) return []
-      const rows = await search(session.sessionId, scoped, signal)
+      const found = await search(session.sessionId, scoped, signal)
+      const child = new Set(found.filter(row => isChild(row.sessionId, session.sessionId)))
+      const rows = [...found.filter(row => child.has(row)), ...found.filter(row => !child.has(row))]
       // The host lists cold sessions before it knows their blank/title projections.
       // Reuse its connection-scoped read cache; never activate an Agent to inspect it.
+      // Wait only for the rows on screen plus one "show more" step; the rest follow behind the menu.
       if (sessions?.refreshProjections) {
-        const cold = rows.filter(row => {
-          const snapshot = sessions.list.getSnapshot()
-          return snapshot.byId[row.sessionId]?.projectionValues?.sessionListMetadata === undefined
-            && snapshot.projectionsBySession?.[row.sessionId]?.state !== 'ready'
-        })
-        for (let offset = 0; offset < cold.length; offset += 4) {
+        const needed = options.displayMode === 'native-scroll' ? Infinity : pickerRows(options.limit, query.trim() !== '', options.exactRows) + DISPLAY_EXPANSION_STEP
+        const cold = rows.filter(row => isCold(row.sessionId))
+        while (cold.length > 0) {
           signal.throwIfAborted()
-          await Promise.all(cold.slice(offset, offset + 4).map(row => sessions.refreshProjections!(row.sessionId)))
+          const settled = rows.slice(0, rows.indexOf(cold[0]!)).filter(row => !isBlank(row.sessionId)).length
+          if (settled >= needed) break
+          await hydrate(cold.splice(0, HYDRATE_BATCH).map(row => row.sessionId))
         }
+        signal.throwIfAborted()
+        if (cold.length > 0) void hydrateLater(cold.map(row => row.sessionId))
       }
       signal.throwIfAborted()
       const snapshot = sessions?.list.getSnapshot()
       return rows.flatMap(row => {
         const summary = snapshot?.byId[row.sessionId]
-        const projections = snapshot?.projectionsBySession?.[row.sessionId]?.values ?? summary?.projectionValues
+        const projections = projectionsOf(row.sessionId)
         const metadata = projections?.sessionListMetadata
-        if ((metadata?.blank ?? summary?.blank) === true) return []
-        const child = summary?.origin === 'subagent' && summary.parentId === session.sessionId
+        if (isBlank(row.sessionId)) return []
         const officialLabel = row.displayTitle ?? row.label
         const label = officialLabel === row.sessionId
           ? projections?.subagent?.label ?? summary?.title ?? officialLabel
           : officialLabel
-        return {
-          child,
-          candidate: {
-            name: label,
-            section: t(child ? 'source.subagents' : 'source.sessions'),
-            description: [row.cwd, new Date(Math.max(metadata?.lastPromptAt ?? 0, summary?.updatedAt ?? row.createdAt)).toLocaleString()].filter(Boolean).join(' · '),
-            icon: candidateIcon('session'),
-            value: encodeCandidate({ kind: 'session', label, mention: row.mention }),
-          },
-        }
-      }).sort((a, b) => Number(b.child) - Number(a.child)).map(item => item.candidate)
+        return [{
+          name: label,
+          section: t(child.has(row) ? 'source.subagents' : 'source.sessions'),
+          description: [row.cwd, new Date(Math.max(metadata?.lastPromptAt ?? 0, summary?.updatedAt ?? row.createdAt)).toLocaleString()].filter(Boolean).join(' · '),
+          icon: candidateIcon('session'),
+          value: encodeCandidate({ kind: 'session', label, mention: row.mention }),
+        }]
+      })
     },
     onPick({ candidate }) {
       const value = decodeCandidate(candidate.value)
@@ -480,7 +549,8 @@ export function createSessionSource(
     },
     codec: { clipboardText: ref => ref, serialize: ref => Promise.resolve(ref) },
   }
-  return withDisplayPolicy(source, options, t)
+  const published = withDisplayPolicy(source, options, t)
+  return published
 }
 
 /**
@@ -504,17 +574,22 @@ export function createLocalAgentSource(
   actions: AgentActionsSettings = defaultPickerSettings().agents,
   chatImport?: { status(): Promise<ChatImportCompatibility | undefined>; upgrade(): Promise<void> },
 ): RefreshablePickerSource {
-  let upgrading = false
-  let upgradeError: string | undefined
-  let upgradeAvailable = false
   const availableActions = (id: string): Array<'agent-import' | 'agent-resume'> => [
     ...(actions.showImport && importAndOpen ? ['agent-import' as const] : []),
     ...(actions.showSummary && resume && /^(claude-code|codex):/u.test(id) ? ['agent-resume' as const] : []),
   ]
-  const selections = new Map<SessionId, { reference: AgentReference; query: string; previousQuery: string; confirmImport?: boolean; busy?: 'agent-import' | 'agent-resume'; error?: string }>()
+  const selections = new Map<SessionId, { reference: AgentReference; query: string; previousQuery: string; confirmImport?: boolean; busy?: 'agent-import' | 'agent-resume' | 'agent-install'; error?: string; install?: ChatImportCompatibility }>()
   const queries = new Map<SessionId, string>()
   const pending = new Set<string>()
+  const backRow = (): InputTriggerCandidate => ({ icon: candidateIcon(PICKER_ICON_MARKER['undo-2']), name: t('agent.back'), value: encodeCandidate({ kind: 'agent-back' }) })
   const actionRows = (selected: NonNullable<ReturnType<typeof selections.get>>): InputTriggerCandidate[] => {
+    // Going back comes first here: a repeated Enter must not confirm an installation.
+    if (selected.install) return [backRow(), {
+      icon: () => '↑',
+      name: t(selected.busy === 'agent-install' ? 'chatImport.upgrading' : selected.install.version ? 'chatImport.confirmUpgrade' : 'chatImport.confirmInstall'),
+      description: selected.error ?? t('chatImport.confirmDetail'),
+      value: encodeCandidate({ kind: 'agent-install' }),
+    }]
     const available = availableActions(selected.reference.id).filter(kind => !selected.confirmImport || kind === 'agent-import')
     const confirm = available.length === 1 && !actions.skipConfirmation
     return [
@@ -526,12 +601,19 @@ export function createLocalAgentSource(
         description: selected.error ?? `${selected.reference.label} · ${t(kind === 'agent-import' ? 'agent.importDetail' : 'agent.resumeDetail')}`,
         value: encodeCandidate({ kind, reference: selected.reference, ...(kind === 'agent-import' && confirm ? { confirmed: true } : {}) }),
       })),
-      { icon: candidateIcon(PICKER_ICON_MARKER['undo-2']), name: t('agent.back'), value: encodeCandidate({ kind: 'agent-back' }) },
+      backRow(),
     ]
   }
-  const publish = (sessionId: SessionId, reopen: boolean): void => {
+  const publish = (sessionId: SessionId, reopen: boolean, highlight?: number): void => {
     const selected = selections.get(sessionId)
-    if (selected) options.updateMenu?.({ sessionId, source: AGENT_SOURCE, query: selected.query, candidates: actionRows(selected), reopen })
+    if (selected) options.updateMenu?.({ sessionId, source: AGENT_SOURCE, query: selected.query, candidates: actionRows(selected), reopen, ...(highlight === undefined ? {} : { highlight }) })
+  }
+  /** Import and summaries run in Chat Import. Ask about it only now that the user chose one. */
+  const chatImportMissing = async (): Promise<ChatImportCompatibility | undefined> => {
+    const status = await chatImport?.status()
+    if (!status || status.state === 'ready') return undefined
+    if (status.canUpgrade) return status
+    throw new Error([t(`chatImport.${status.state}`, { version: status.version || '—' }), status.error].filter(Boolean).join(' · '))
   }
   const execute = (kind: 'agent-import' | 'agent-resume', reference: AgentReference, sessionId: SessionId, span: TokenSpan): void => {
     const selected = selections.get(sessionId)
@@ -540,12 +622,29 @@ export function createLocalAgentSource(
     selected.error = undefined
     pending.add(reference.id)
     publish(sessionId, true)
-    void Promise.resolve().then(() => kind === 'agent-import' ? importAndOpen!(sessionId, reference.id) : resume!(sessionId, reference.id, span)).catch(error => {
+    void chatImportMissing().then(missing => {
+      if (missing) { selected.install = missing; return }
+      return kind === 'agent-import' ? importAndOpen!(sessionId, reference.id) : resume!(sessionId, reference.id, span)
+    }).catch(error => {
       selected.error = error instanceof Error ? error.message : String(error)
     }).finally(() => {
       pending.delete(reference.id)
       selected.busy = undefined
-      if (selections.get(sessionId) === selected) publish(sessionId, false)
+      if (selections.get(sessionId) === selected) publish(sessionId, false, selected.install ? 0 : undefined)
+    })
+  }
+  /** The confirmed installation. The import itself still waits for its own pick afterwards. */
+  const install = (sessionId: SessionId): void => {
+    const selected = selections.get(sessionId)
+    if (!chatImport || !selected?.install || selected.busy) return
+    selected.busy = 'agent-install'
+    selected.error = undefined
+    publish(sessionId, true)
+    void chatImport.upgrade().then(chatImportMissing).then(missing => { selected.install = missing }).catch(error => {
+      selected.error = error instanceof Error ? error.message : String(error)
+    }).finally(() => {
+      selected.busy = undefined
+      if (selections.get(sessionId) === selected) publish(sessionId, false, selected.install ? undefined : 0)
     })
   }
   const source: InputTriggerSource = {
@@ -563,31 +662,13 @@ export function createLocalAgentSource(
       const match = query.trim().match(/^([^@:\s/]+):(.*)$/u)
       const target = match ? options.sourceAliasTargets?.[match[1]!.toLocaleLowerCase()] : undefined
       const results = await search(session.sessionId, scoped, signal, options.maxCandidates, target as LocalAgent | undefined)
-      let statusError: string | undefined
-      const compatibility = await chatImport?.status().catch(error => {
-        statusError = error instanceof Error ? error.message : String(error)
-        return undefined
-      })
-      upgradeAvailable = (compatibility?.state === 'incompatible' || compatibility?.state === 'unavailable') && compatibility.canUpgrade
-      const upgradeRows: InputTriggerCandidate[] = upgrading || upgradeAvailable ? [{
-        icon: () => '↑',
-        name: t(upgrading ? 'chatImport.upgrading' : compatibility?.version ? 'chatImport.upgrade' : 'chatImport.install'),
-        description: upgradeError ?? t(compatibility?.version ? 'chatImport.menuUpgradeDetail' : 'chatImport.menuInstallDetail', { version: compatibility?.version || '—' }),
-        value: encodeCandidate({ kind: 'agent-upgrade' }),
-      }] : chatImport && compatibility?.state !== 'ready' ? [{
-        icon: () => '!',
-        name: t('chatImport.apiAttention'),
-        description: [t(`chatImport.${compatibility?.state ?? 'unavailable'}`, { version: compatibility?.version || '—' }),
-          statusError || compatibility?.error].filter(Boolean).join(' · '),
-        value: encodeCandidate({ kind: 'agent-warning' }),
-      }] : []
       const warnings: InputTriggerCandidate[] = results.filter(row => row.warning !== undefined).map(row => ({
         name: t('agent.scanWarning'), description: `${row.label}: ${row.warning}`, value: encodeCandidate({ kind: 'agent-warning' }),
       }))
       const rows = results.filter(row => row.warning === undefined && (target === undefined || row.kind === target))
       // Agent sessions go untitled far more often than browser chats do, and
       // several in a row can share an opening prompt, so numbering matters.
-      return [...upgradeRows, ...warnings, ...disambiguate(rows.map((row): InputTriggerCandidate => {
+      return [...warnings, ...disambiguate(rows.map((row): InputTriggerCandidate => {
         const title = row.label.trim() || 'Untitled'
         // Same separator rule as web chats: a spaced `@Codex · Title` is
         // otherwise re-projected by the user-bubble renderer as a native pill.
@@ -608,19 +689,7 @@ export function createLocalAgentSource(
     },
     onPick({ candidate, session, action, span }) {
       const value = decodeCandidate(candidate.value)
-      if (value?.kind === 'agent-upgrade') {
-        if (!chatImport || upgrading || !upgradeAvailable) return 'handled'
-        upgrading = true
-        upgradeError = undefined
-        void refreshable.refreshCachedMenu({ refetch: true })
-        void Promise.resolve().then(() => chatImport.upgrade()).catch(error => {
-          upgradeError = error instanceof Error ? error.message : String(error)
-        }).finally(() => {
-          upgrading = false
-          void refreshable.refreshCachedMenu({ refetch: true })
-        })
-        return 'handled'
-      }
+      if (value?.kind === 'agent-install') { install(session.sessionId); return 'handled' }
       if (value?.kind === 'agent-warning') return 'handled'
       if (value?.kind === 'agent-back') {
         const selected = selections.get(session.sessionId)
@@ -669,8 +738,7 @@ export function createLocalAgentSource(
       serialize: ref => Promise.resolve(formatAgentMention(decodeAgentReference(ref))),
     },
   }
-  const refreshable = withDisplayPolicy(source, options, t, candidate => candidate, true)
-  return refreshable
+  return withDisplayPolicy(source, options, t, candidate => candidate, true)
 }
 
 /** The dimmed second line: which agent wrote it, and when it last moved. */
@@ -692,6 +760,21 @@ function formatAgentMention(reference: AgentReference): string {
   return `@[${escapeLabel(reference.label)}](${agentReferenceUri(reference.id)})`
 }
 
+/** The chip the `@` menu inserts for one web-chat row; recommendation pills reuse it so both insert the same reference. */
+export function conversationRowInsert(row: Pick<SearchResult, 'uriId' | 'provider' | 'title'>): ReferenceInsert {
+  const reference = { uriId: row.uriId, label: `${LABEL[row.provider]}·${row.title.trim() || 'Untitled'}`.replace(/[\[\]]/gu, '') }
+  return { source: CONVERSATION_SOURCE, ref: encodeConversationReference(reference), label: reference.label, appearance: 'session', clipboardText: formatConversationMention(reference) }
+}
+
+/** The chip the `@` menu inserts for one readable local-agent row; undefined for import-only rows, which the menu does not insert either. */
+export function agentRowInsert(row: AgentCandidate): ReferenceInsert | undefined {
+  if (row.importOnly || row.warning !== undefined) return undefined
+  const chipProvider = row.provider === 'Kimi' ? 'Kimi CLI' : row.provider
+  const title = row.label.trim() || 'Untitled'
+  const reference = { id: row.referenceId ?? row.id, label: (chipProvider ? `${chipProvider}·${title}` : title).replace(/[\[\]]/gu, '') }
+  return { source: AGENT_SOURCE, ref: encodeAgentReference(reference), label: reference.label, appearance: 'session', clipboardText: formatAgentMention(reference) }
+}
+
 /**
  * Files in the user's own cloud drives.
  *
@@ -703,6 +786,8 @@ export function createCloudDriveSource(
   search: (query: string, signal: AbortSignal, limit: number) => Promise<readonly DriveCandidate[]>,
   t: T = fallback,
   options: PickerSourceOptions = { ...DEFAULT_SOURCE_OPTIONS, order: 35 },
+  /** Whether any drive is connected and switched on; without one there is nothing to search. */
+  connected: () => boolean = () => true,
 ): RefreshablePickerSource {
   const source: InputTriggerSource = {
     trigger: '@', name: DRIVE_SOURCE, order: options.order,
@@ -714,7 +799,7 @@ export function createCloudDriveSource(
       // is our folder navigation syntax, needed when its path contains spaces.
       if (quoted === true && scoped === query.trim()) return []
       const rows = await search(scoped, signal, options.maxCandidates)
-      if (rows.length === 0 && scoped === '') return [{
+      if (rows.length === 0 && scoped === '') return !connected() ? [] : [{
         name: t('drive.searchAction'),
         description: t('drive.searchActionDetail'),
         icon: candidateIcon(DRIVE_ICON_MARKER),
@@ -946,13 +1031,15 @@ export function withDisplayPolicy(
   const expandedStates = new Map<SessionId, { query: string; visibleCount: number }>()
   const caches = new Map<SessionId, CachedSourceCandidates>()
   const refreshing = new Set<SessionId>()
+  const rowLimit = (query: string): number => pickerRows(options.limit, query.trim() !== '', options.exactRows)
   const present = (cache: CachedSourceCandidates): InputTriggerCandidate[] => {
     const { normal, pinned } = cache
-    if ((source.name === AGENT_SOURCE && cache.request.drilled) || options.displayMode === 'native-scroll' || normal.length <= options.limit) return [...pinned, ...normal]
+    const limit = rowLimit(cache.request.query)
+    if ((source.name === AGENT_SOURCE && cache.request.drilled) || options.displayMode === 'native-scroll' || normal.length <= limit) return [...pinned, ...normal]
     const expandedState = expandedStates.get(cache.session.sessionId)
     const visibleCount = expandedState?.query === cache.request.query
-      ? Math.min(normal.length, Math.max(options.limit, expandedState.visibleCount))
-      : options.limit
+      ? Math.min(normal.length, Math.max(limit, expandedState.visibleCount))
+      : limit
     const remaining = normal.length - visibleCount
     const actions: InputTriggerCandidate[] = []
     if (remaining > 0) {
@@ -961,7 +1048,7 @@ export function withDisplayPolicy(
         value: encodeCandidate({ kind: 'action', action: 'expand', query: cache.request.query }),
       })
     }
-    if (visibleCount > options.limit) {
+    if (visibleCount > limit) {
       actions.push({
         name: t('menu.collapse'), description: t('menu.collapseDetail'),
         value: encodeCandidate({ kind: 'action', action: 'collapse', query: cache.request.query }),
@@ -1026,7 +1113,9 @@ export function withDisplayPolicy(
         }
         return present(previous)
       }
+      const timed = queryTimingEnabled() ? now() : undefined
       const all = await source.candidates(session, request)
+      if (timed !== undefined) reportQueryTiming({ source: source.name, query: request.query, totalMs: now() - timed, rows: all.length, aborted: request.signal.aborted })
       const cache = cacheCandidates(session, {
         query: request.query, quoted: request.quoted, position: request.position, drilled: request.drilled,
       }, all, (previous?.revision ?? 0) + 1)
@@ -1040,7 +1129,7 @@ export function withDisplayPolicy(
         const query = value.query ?? ''
         const expandedState = expandedStates.get(pick.session.sessionId)
         if (value.action === 'expand') {
-          const current = expandedState?.query === query ? expandedState.visibleCount : options.limit
+          const current = expandedState?.query === query ? expandedState.visibleCount : rowLimit(query)
           expandedStates.set(pick.session.sessionId, { query, visibleCount: current + DISPLAY_EXPANSION_STEP })
         } else {
           expandedStates.delete(pick.session.sessionId)
@@ -1081,7 +1170,7 @@ export function withDisplayPolicy(
 
 function isSyncAction(candidate: InputTriggerCandidate): boolean {
   const value = decodeCandidate(candidate.value)
-  return value?.kind === 'agent-upgrade' || value?.kind === 'agent-warning' || (value?.kind === 'action' && value.action === 'sync')
+  return value?.kind === 'agent-warning' || (value?.kind === 'action' && (value.action === 'sync' || value.action === 'connect'))
 }
 
 function escapeLabel(value: string): string { return value.replace(/[\\\]]/gu, match => `\\${match}`) }
@@ -1141,12 +1230,21 @@ export function scopedQuery(value: string, scope: SourceScope, shortcut?: string
   return matchesScope(requested) ? (match[2] ?? '').trim() : undefined
 }
 
+/** One formatter for a menu's rows: building one costs more than formatting a hundred dates. */
+let rowDates: { format: Intl.DateTimeFormat; at: number } | undefined
+
 function formatDate(value: string, t: T): string {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? t('conversation.unknownDate') : date.toLocaleString(undefined, {
-    year: 'numeric', month: 'numeric', day: 'numeric',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  })
+  if (Number.isNaN(date.getTime())) return t('conversation.unknownDate')
+  // A formatter keeps the time zone it was built in; renew it so a changed system zone shows up.
+  const now = Date.now()
+  if (rowDates === undefined || Math.abs(now - rowDates.at) > 60_000) {
+    rowDates = { at: now, format: new Intl.DateTimeFormat(undefined, {
+      year: 'numeric', month: 'numeric', day: 'numeric',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }) }
+  }
+  return rowDates.format.format(date)
 }
 
 const fallback: T = (key, params) => {

@@ -19,7 +19,7 @@ Desktop 欢迎页报认证失败时，可查阅 [本地认证 Cookie 累积导�
 
 - Profile：`C:/Users/27923/.dsh/profiles/agent-browser-test`。
 - `dsh-reference-anything` 使用 `link:D:/dsh-reference-anything`，测试当前本地构建产物。
-- `dsh-chat-import` 使用 npm 精确版本 `0.26.6`；两个插件都加入 profile 的 bundles。
+- `dsh-chat-import` 使用 npm 精确版本 `0.27.3`；两个插件都加入 profile 的 bundles。
 - `cordis.patch.yml` 必须同时将 `storage-json.config.root` 指向该 profile 的 `storages`，将 `session-persistence-jsonl.config.root` 指向该 profile 的 `sessions`。只改前者不能隔离实际会话。刷新脚本在启动前校验两项；工作区为仓库下 `.codex-tmp/agent-browser-test/workspace`。
 - 该环境仍使用真实本机插件和 Agent 数据源，不等于操作系统沙箱。导入测试使用明确的测试样例，不修改用户原始会话。
 - 日常启动（仓库根目录 PowerShell）：
@@ -32,6 +32,10 @@ Desktop 欢迎页报认证失败时，可查阅 [本地认证 Cookie 累积导�
 
 - 使用启动日志中的登录链接；不要把认证链接或密钥写进本文件。启动前确认端口及进程，避免重复启动；只停止本环境的进程。
 - 不要日常使用 `--from-default-profile web`：它用于初始化，会重置自定义 profile。
+
+### DSH 宿主版本
+
+2026-11-18 核对：本机全局 `@deepseek-ai/dsh` 为 `0.2.2-rc.1`（Web 环境用它启动）；npm 上最新 `0.2.2-rc.4`（dist-tag `next`），`latest` 仍指向 rc.1。全局安装里子包版本不一致：多数为 `0.1.2-alpha.1`，部分通过 link 指向本仓库 `node_modules` 里的 `0.2.0-rc.2`。用户要求升级到 `0.2.2-rc.5`，但当时 npm 上还没有，未做改动（待办见 [checklist](checklist.md) 第 2 节）。升级前重新核对 npm 上的版本，升级后更新本节。
 
 ## 演示和测试边界
 

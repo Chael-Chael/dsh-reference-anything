@@ -1,0 +1,43 @@
+{
+  "_note": "Sanitized shape of /api/v0/chat/history_messages (2026-11-14): ids, names, sizes, text and signed paths are synthetic.",
+  "code": 0,
+  "msg": "",
+  "data": {
+    "biz_code": 0,
+    "biz_msg": "",
+    "biz_data": {
+      "chat_session": { "id": "chat-1", "title": "Weekly report", "inserted_at": 1763100000.1, "updated_at": 1763100100.2 },
+      "chat_messages": [
+        {
+          "message_id": 1, "parent_id": null, "model": "", "role": "USER", "thinking_enabled": true,
+          "status": "FINISHED", "inserted_at": 1763100000.1, "search_enabled": true,
+          "fragments": [
+            { "id": 1, "type": "FILE", "files": [
+              { "id": "file-image-0001", "status": "SUCCESS", "file_name": "photo.jpg", "from_share": false, "file_size": 226204,
+                "model_kind": "vision", "token_usage": 700, "error_code": null, "inserted_at": 1763100000.1, "updated_at": 1763100000.1,
+                "signed_path": "/file?file_id=file-image-0001&state=SIGNED_A", "is_image": true, "audit_result": "pass", "width": 1280, "height": 960 },
+              { "id": "file-pdf-0002", "status": "SUCCESS", "file_name": "weekly-report.pdf", "from_share": false, "file_size": 4004876,
+                "model_kind": "vision", "token_usage": 5000, "error_code": null, "inserted_at": 1763100000.1, "updated_at": 1763100000.1,
+                "signed_path": "/file?file_id=file-pdf-0002&state=SIGNED_B", "is_image": false, "audit_result": "pass" },
+              { "id": "file-failed-0003", "status": "FAILED", "file_name": "broken.docx", "from_share": false, "file_size": 10,
+                "error_code": 1, "signed_path": null, "is_image": false, "audit_result": null }
+            ] },
+            { "id": 2, "type": "REQUEST", "content": "Summarize these" }
+          ],
+          "has_pending_fragment": false, "auto_continue": false, "search_triggered": false, "extra_search_providers": []
+        },
+        {
+          "message_id": 2, "parent_id": 1, "model": "", "role": "ASSISTANT", "thinking_enabled": true,
+          "status": "FINISHED", "inserted_at": 1763100010.5, "search_enabled": true,
+          "fragments": [
+            { "id": 1, "type": "THINK", "content": "plan", "elapsed_secs": 1.5, "references": [], "stage_id": 1 },
+            { "id": 2, "type": "RESPONSE", "content": "summary", "references": [], "stage_id": 1 }
+          ],
+          "has_pending_fragment": false, "auto_continue": false, "search_triggered": false, "extra_search_providers": []
+        }
+      ]
+    },
+    "cache_control": null,
+    "cache_reset_at": null
+  }
+}

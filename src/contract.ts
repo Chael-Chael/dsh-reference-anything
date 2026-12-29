@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { InvocationDescriptor } from '@deepseek-ai/dsh-typert-protocol'
-import { localAgentSchema, providerSchema, settingsRecordSchema } from './wire.ts'
+import { guideStateSchema, localAgentSchema, onboardingStatusSchema, providerSchema, settingsRecordSchema } from './wire.ts'
 
 /**
  * One local-agent transcript as the `@` menu sees it.
@@ -11,8 +11,10 @@ import { localAgentSchema, providerSchema, settingsRecordSchema } from './wire.t
  * absolute path adds nothing a menu row can use and everything a screen-share
  * leaks.
  */
-export const agentCandidateSchema = z.object({ id: z.string(), kind: z.string(), label: z.string(), provider: z.string(), updatedAt: z.number().optional(), referenceId: z.string().optional(), importOnly: z.boolean().optional(), importStatus: z.enum(['imported', 'partial', 'not-imported', 'archived']).optional(), warning: z.string().optional() }).readonly()
-export const agentStatsSchema = z.object({ agent: localAgentSchema, conversations: z.number().int().nonnegative(), error: z.string().optional(), unavailable: z.boolean().optional(), paths: z.array(z.string()).optional(), readable: z.boolean().optional() }).readonly()
+export const agentCandidateSchema = z.object({ id: z.string(), kind: z.string(), label: z.string(), provider: z.string(), updatedAt: z.number().optional(), referenceId: z.string().optional(), importOnly: z.boolean().optional(), importStatus: z.enum(['imported', 'partial', 'not-imported', 'archived']).optional(), warning: z.string().optional(), match: z.string().optional() }).readonly()
+/** Every visible transcript in the session's scope, for local `@` filtering; `complete` is false when capped. */
+export const agentCatalogSchema = z.object({ items: z.array(agentCandidateSchema), complete: z.boolean() }).readonly()
+export const agentStatsSchema = z.object({ agent: localAgentSchema, conversations: z.number().int().nonnegative(), detected: z.boolean().optional(), error: z.string().optional(), unavailable: z.boolean().optional(), paths: z.array(z.string()).optional(), readable: z.boolean().optional() }).readonly()
 // `origin` is the drive's own display path, shown under the candidate. It is
 // never a download URL: those are signed with the account's credential and
 // must not cross this wire.
@@ -43,6 +45,8 @@ const agentLookup = { name: 'agent', wire: 'agentId', source: 'lookup' as const,
 
 export const searchInputSchema = z.object({
   query: z.string(), provider: providerSchema.optional(), limit: z.number().int().min(1).max(100),
+  /** Scan bodies only while fewer titles matched; the `@` menu sends its visible row count. */
+  contentBelow: z.number().int().min(0).max(100).optional(),
 }).readonly()
 export const matchedViaSchema = z.enum(['recent', 'title', 'content'])
 export const searchResultSchema = z.object({
@@ -79,8 +83,9 @@ export const providerStatsSchema = z.object({
 export const syncStartSchema = z.object({ providers: z.array(providerSchema).min(1), mode: z.enum(['incremental', 'full']) }).readonly()
 export const providerSyncProgressSchema = z.object({
   provider: providerSchema,
-  phase: z.enum(['listing', 'syncing', 'complete', 'failed', 'cancelled']),
+  phase: z.enum(['listing', 'syncing', 'complete', 'partial', 'failed', 'cancelled']),
   completed: z.number().int().nonnegative(), total: z.number().int().nonnegative(), error: z.string().optional(),
+  signedOut: z.boolean().optional(),
 }).readonly()
 export const syncStatusSchema = z.object({
   jobId: z.string(), status: z.enum(['running', 'complete', 'partial', 'cancelled', 'failed']),
@@ -166,6 +171,15 @@ export const REMOTE_PACKAGES = {
   localPlugin: 'dsh-reference-anything/local-plugin',
 } as const
 
+/** One `@` menu row a third-party source offers through the core's generic Remote. */
+export const referenceMenuItemSchema = z.object({
+  id: z.string(), title: z.string(), subtitle: z.string().optional(), kind: z.string().optional(),
+  updatedAt: z.number().optional(), match: z.string().optional(),
+}).strict().readonly()
+export const referenceMenuCatalogSchema = z.object({ items: z.array(referenceMenuItemSchema), complete: z.boolean() }).strict().readonly()
+const menuSourceInput = z.object({ source: z.string().min(1).max(64) }).strict().readonly()
+const menuSearchInput = z.object({ source: z.string().min(1).max(64), query: z.string().max(256), limit: z.number().int().min(1).max(100) }).strict().readonly()
+
 export const driveStatusSchema = z.object({ systemTempDirectory: z.string() }).strict().readonly()
 
 export const CORE_INVOCATIONS: readonly InvocationDescriptor[] = [
@@ -174,11 +188,16 @@ export const CORE_INVOCATIONS: readonly InvocationDescriptor[] = [
   descriptor(CORE, 'installUpdate', [], strict('PackageUpdateResult', packageUpdateResultSchema), true),
   descriptor(CORE, 'settingsGet', [], strict('Settings', settingsRecordSchema)),
   descriptor(CORE, 'settingsUpdate', [{ name: 'settings', wire: 'settings', source: 'json', codec: strict('Settings', settingsRecordSchema) }], strict('Settings', settingsRecordSchema)),
+  descriptor(CORE, 'onboardingGet', [], strict('OnboardingStatus', onboardingStatusSchema)),
+  descriptor(CORE, 'onboardingSet', [{ name: 'input', wire: 'input', source: 'json', codec: strict('OnboardingInput', z.object({ guide: guideStateSchema }).strict()) }], strict('OnboardingStatus', onboardingStatusSchema)),
   descriptor(CORE, 'sources', [], strict('SourceIds', z.array(z.string())), true),
+  descriptor(CORE, 'referenceCatalog', [{ name: 'input', wire: 'input', source: 'json', codec: strict('ReferenceMenuSourceInput', menuSourceInput) }], strict('ReferenceMenuCatalog', referenceMenuCatalogSchema), true),
+  descriptor(CORE, 'referenceSearch', [{ name: 'input', wire: 'input', source: 'json', codec: strict('ReferenceMenuSearchInput', menuSearchInput) }], strict('ReferenceMenuItem[]', z.array(referenceMenuItemSchema)), true),
 ]
 
 export const WEB_CHAT_INVOCATIONS: readonly InvocationDescriptor[] = [
   descriptor(WEB_CHAT, 'search', [{ name: 'input', wire: 'input', source: 'json', codec: strict('SearchInput', searchInputSchema) }], strict('SearchResult[]', z.array(searchResultSchema)), true),
+  descriptor(WEB_CHAT, 'catalog', [], strict('ConversationCatalog', z.object({ items: z.array(searchResultSchema), complete: z.boolean(), bodies: z.boolean().optional() }).strict().readonly()), true),
   descriptor(WEB_CHAT, 'health', [], strict('Health', healthSchema), true),
   descriptor(WEB_CHAT, 'quickHealth', [], strict('Health', healthSchema), true),
   descriptor(WEB_CHAT, 'profiles', [], strict('BrowserProfile[]', z.array(browserProfileSchema)), true),
@@ -206,6 +225,7 @@ export const LOCAL_AGENT_INVOCATIONS: readonly InvocationDescriptor[] = [
   descriptor(LOCAL_AGENT, 'agentResume', [agentLookup, { name: 'input', wire: 'input', source: 'json', codec: strict('AgentResumeInput', z.object({ id: z.string().min(1) }).strict().readonly()) }], strict('ResumeSummary', z.string().min(1)), true),
   descriptor(LOCAL_AGENT, 'agentImport', [agentLookup, { name: 'input', wire: 'input', source: 'json', codec: strict('AgentImportInput', z.object({ id: z.string().min(1) }).strict().readonly()) }], strict('ImportedSessionId', z.string().min(1)), true),
   descriptor(LOCAL_AGENT, 'agentSearch', [agentLookup, { name: 'input', wire: 'input', source: 'json', codec: strict('AgentSearchInput', z.object({ query: z.string(), limit: z.number().int().min(1).max(100), kind: localAgentSchema.optional() }).readonly()) }], strict('AgentCandidate[]', z.array(agentCandidateSchema)), true),
+  descriptor(LOCAL_AGENT, 'agentCatalog', [agentLookup], strict('AgentCatalog', agentCatalogSchema), true),
   descriptor(LOCAL_AGENT, 'agentStats', [], strict('AgentStats[]', z.array(agentStatsSchema)), true),
 ]
 

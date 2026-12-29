@@ -6,7 +6,7 @@ import { SourceSettingsRegistry, sourceSettingsDomainSpec } from '../src/setting
 import { localAgentSettingsFromLegacy } from '../src/sources/local-agent/settings.ts'
 import { cloudDriveSettingsFromLegacy } from '../src/sources/cloud-drive/settings.ts'
 import { localPluginSettingsFromLegacy } from '../src/local-plugin-settings.ts'
-import { ALL_LOCAL_AGENTS } from '../src/wire.ts'
+import { DEFAULT_ENABLED_AGENTS } from '../src/wire.ts'
 
 /** The table half of a storage domain, which is all the registry uses. */
 function memoryDomain() {
@@ -50,11 +50,11 @@ describe('source settings registry', () => {
     const domain = memoryDomain()
     await (domain as { table(name: string): { put(key: string, value: unknown): Promise<void> } }).table('settings').put('a', { origin: 'user', value: { size: 'big' } })
     const registry = new SourceSettingsRegistry()
-    await registry.attach(domain)
     const { handle } = registry.define('a', definition)
-    await handle.update({ size: 2 }).then(() => undefined)
+    await registry.attach(domain)
+    expect(handle.get()).toEqual({ size: 1 })
+    await handle.update({ size: 2 })
     expect(handle.get()).toEqual({ size: 2 })
-    expect(new SourceSettingsRegistry().define('a', definition).handle.get()).toEqual({ size: 1 })
   })
 
   it('notifies subscribers and frees the id when the defining plugin unloads', async () => {
@@ -85,7 +85,7 @@ describe('legacy settings mapping', () => {
       .toMatchObject({ enabledAgents: [], showImport: false })
     expect(localAgentSettingsFromLegacy({ enabledAgents: ['codex', 'not-an-agent'], agentDirectories: { codex: '/x' } }))
       .toMatchObject({ enabledAgents: ['codex'], agentDirectories: { codex: '/x' } })
-    expect(localAgentSettingsFromLegacy({})?.enabledAgents).toEqual([...ALL_LOCAL_AGENTS])
+    expect(localAgentSettingsFromLegacy({})?.enabledAgents).toEqual([...DEFAULT_ENABLED_AGENTS])
   })
 
   it('moves the drive download directory and mounts to the cloud-drive source', () => {

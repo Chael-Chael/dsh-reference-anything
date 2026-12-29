@@ -1,18 +1,21 @@
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { ToolRuntime } from '@deepseek-ai/dsh-tools'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import ReferenceRuntime from '../src/index.ts'
 import * as tool from '../src/tool.ts'
 import { parseReferenceText } from '../src/uri.ts'
 import { createReferenceGroupRegistry } from '../src/client/source-registry.ts'
+import { createMenuQuery } from '../src/client/menu-query.ts'
+import { ReferenceAnythingRemote } from '../src/host.ts'
 import * as notes from '../examples/reference-source-notes/src/index.ts'
 import { notesGroup } from '../examples/reference-source-notes/src/client.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 let root: string
 beforeEach(async () => {
@@ -20,7 +23,7 @@ beforeEach(async () => {
   await writeFile(join(root, 'plan.md'), 'first block\n\nsecond block')
   await writeFile(join(root, 'ignored.json'), '{}')
 })
-afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+afterEach(async () => { await removeTemp(root) })
 
 async function mount() {
   const ctx = new Context()
@@ -70,17 +73,37 @@ describe('example third-party source', () => {
     expect(ctx.references.settingsIds()).not.toContain('notes')
   })
 
-  it('adds an @ group that inserts a reference the core can parse', async () => {
+  it('serves its @ menu through the core Remote from catalog and list, with no Remote of its own', async () => {
+    const { ctx } = await mount()
+    const remote = new ReferenceAnythingRemote(ctx)
+    const signal = new AbortController().signal
+    const catalog = await remote.referenceCatalog({ source: 'notes' }, signal)
+    expect(catalog).toMatchObject({ complete: true, items: [{ id: 'plan.md', title: 'plan.md' }] })
+    expect(catalog.items).toHaveLength(1)
+    expect(await remote.referenceSearch({ source: 'notes', query: 'PLAN', limit: 5 }, signal)).toMatchObject([{ id: 'plan.md' }])
+    await expect(remote.referenceCatalog({ source: 'missing' }, signal)).rejects.toMatchObject({ code: 'SOURCE_UNKNOWN' })
+  })
+
+  it('adds an @ group that filters the catalog locally and inserts a reference the core can parse', async () => {
     const registry = createReferenceGroupRegistry(['agents'])
-    const dispose = registry.register(notesGroup(async () => [{ id: 'plan.md', label: 'plan.md', updatedAt: 1 }]))
+    const dispose = registry.register(notesGroup)
     const group = registry.list()[0]!
-    const source = group.create({ order: 45, limit: 6, maxCandidates: 50, displayMode: 'collapse', shortcuts: { note: ['notes'], agent: ['agents'] } })
+    expect(group).toMatchObject({ id: 'notes', hostSource: 'notes', aliases: ['note'] })
+    const catalog = vi.fn(async () => ({ items: [{ id: 'plan.md', title: 'plan.md', updatedAt: 1 }, { id: 'todo.txt', title: 'todo.txt' }], complete: true }))
+    const search = vi.fn(async () => [])
+    const references = createMenuQuery(() => ({ catalog, search }), 15_000)
+    const source = group.create({ order: 45, limit: 6, maxCandidates: 50, displayMode: 'collapse', shortcuts: { note: ['notes'], agent: ['agents'] }, references })
     const signal = new AbortController().signal
     const request = (query: string) => ({ query, quoted: false, position: 0, drilled: undefined, signal }) as never
     expect(await source.candidates({} as never, request('agent:x'))).toEqual([])
     const candidates = await source.candidates({} as never, request('note:plan'))
-    expect(candidates).toHaveLength(1)
-    const outcome = await source.onPick({ candidate: candidates[0]! } as never) as { insert: { ref: string } }
+    expect(candidates.map(row => row.value)).toEqual(['plan.md'])
+    expect((await source.candidates({} as never, request('td'))).map(row => row.value)).toEqual(['todo.txt'])
+    // One catalog load answers every keystroke; no per-key search.
+    expect(catalog).toHaveBeenCalledTimes(1)
+    expect(search).not.toHaveBeenCalled()
+    const outcome = await source.onPick({ candidate: candidates[0]! } as never) as { insert: { ref: string; appearance: string } }
+    expect(outcome.insert.appearance).toBe('file')
     expect(parseReferenceText(outcome.insert.ref).references[0]?.ref).toEqual({ source: 'notes', id: 'plan.md' })
     dispose()
   })

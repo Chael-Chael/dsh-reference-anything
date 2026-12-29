@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 export const SOURCE_AUTHOR_SKILL = 'reference-source-author'
 
 const PACKAGE_ROOT = new URL('../', import.meta.url)
-const EXAMPLE_FILES = ['package.json', 'cordis.patch.yml', 'src/contract.ts', 'src/index.ts', 'src/client.ts'] as const
+const EXAMPLE_FILES = ['package.json', 'cordis.patch.yml', 'src/index.ts', 'src/client.ts'] as const
 
 interface SkillRegistrationLike {
   readonly name: string

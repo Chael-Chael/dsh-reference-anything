@@ -1,7 +1,7 @@
 # Bundled conversation scanners and readers
 
 Derived from [dsh-chat-import](https://github.com/Nwflower/dsh-chat-import), npm
-0.26.3 (MIT). `upstream-sha256.json` records the exact version and source hashes.
+0.27.3 (MIT). `upstream-sha256.json` records the exact version and source hashes.
 Both generated bundles include fzstd (MIT); `LICENSE` and `LICENSE.fzstd` ship
 with the package. Upstream paths in comments are not runtime dependencies.
 
@@ -25,11 +25,23 @@ Hermes SQLite and JSONL reads preserve tool-only assistant messages, OpenAI-styl
 function calls, and role=tool results. Results are associated by call ID, including
 parallel calls; string arguments and result text remain unchanged.
 
+Reading one OpenCode (both table layouts), Goose, Crush or Hermes session skips the
+other sessions of the same database: they are neither loaded nor parsed, so a
+malformed row fails only its own session. MiMo Code and TeleAgent share the OpenCode
+reader and gain the same, as do Kilo Code, ZCode, openCoWork and Zed (whose compressed
+rows are still loaded, but only the selected one is decompressed).
+
+Upstream names an openCoWork source session `legacy-<id>` or `next-<id>`, while its scanner
+lists the plain id. The patch keeps the plain id, so listed and saved references open.
+
 The 0.26.3 snapshot adds Copilot VS Code, Copilot CLI and Doubao Desktop.
 Doubao reads cached local IndexedDB bodies only. Its directory entries must be
 regular files, and child-file fingerprints invalidate revisions and availability
 checks when the database changes. Background availability checks leave databases
 larger than 8 MiB unknown instead of eagerly parsing them.
+
+The 0.27.3 snapshot adds jcode and Cherry Studio. Trae CN is left out: its database is encrypted,
+needs keys the user supplies, and upstream reads it by writing a decrypted copy of the chats to disk.
 
 ## Update from upstream
 
@@ -44,7 +56,8 @@ larger than 8 MiB unknown instead of eagerly parsing them.
 4. Ship the verified snapshot in a new Reference Anything release. Users receive
    upstream changes when updating Reference Anything, not automatically at runtime.
 
-Parsing a reference may read its whole source before returning a page. Images
+Parsing a reference may read its whole source before returning a page (see above for
+the databases that read one session only). Images
 require recoverable bytes or a valid attachment; unavailable images are reported.
 
 The structured read projection numbers body messages independently of tools,

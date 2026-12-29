@@ -60,7 +60,11 @@ it('removes and restores the plugin source immediately through the settings save
     inputTriggers: { sessionOf: vi.fn() },
     slots: {
       inject: (_name: string, run: () => unknown) => run(),
-      register: (section: { inject: () => { save: typeof save; hooks: { scope: { getSnapshot(): SettingsSnapshot } } } }) => { const props = section.inject(); save = props.save; snapshot = () => props.hooks.scope.getSnapshot() },
+      register: (section: { name: string; inject: () => { save: typeof save; hooks: { scope: { getSnapshot(): SettingsSnapshot } } } }) => {
+        // Composer entries resolve per session; only the settings section matters here.
+        if (section.name !== 'settings.section') return
+        const props = section.inject(); save = props.save; snapshot = () => props.hooks.scope.getSnapshot()
+      },
     },
   } as unknown as Context
   apply(ctx)
@@ -126,12 +130,25 @@ it('removes and restores the plugin source immediately through the settings save
       await sources.get(AGENT_SOURCE)!.candidates(session, { ...request, query: `${alias}:` })
       expect(remote.agentSearch).toHaveBeenLastCalledWith(session.sessionId, { query: '', limit: 100, kind }, expect.anything())
     }
+    // A complete catalog answers agent queries locally, without per-keystroke searches.
+    remote.agentSearch.mockClear()
+    const agentCatalog = vi.fn(async () => ok({ complete: true, items: [
+      { id: 'codex:a', kind: 'codex', label: 'Fix login', provider: 'Codex', referenceId: 'codex:a', match: 'fix login\n/x/a.jsonl' },
+      { id: 'codex:b', kind: 'codex', label: 'Other work', provider: 'Codex', referenceId: 'codex:b', match: 'other work\n/x/b.jsonl' },
+    ] }))
+    Object.assign(remote, { agentCatalog })
+    const names = async (query: string) => (await sources.get(AGENT_SOURCE)!.candidates(session, { ...request, query })).map(row => row.name)
+    expect(await names('login')).toContain('Fix login')
+    expect(await names('login')).not.toContain('Other work')
+    expect(await names('other')).toContain('Other work')
+    expect(agentCatalog).toHaveBeenCalledOnce()
+    expect(remote.agentSearch).not.toHaveBeenCalled()
     for (const provider of ALL_PROVIDERS) {
       await sources.get(CONVERSATION_SOURCE)!.candidates(session, { ...request, query: `${provider}:` })
-      expect(remote.search).toHaveBeenLastCalledWith({ query: '', provider, limit: 50 }, expect.anything())
+      expect(remote.search).toHaveBeenLastCalledWith({ query: '', provider, limit: 50, contentBelow: 6 }, expect.anything())
     }
     await sources.get(CONVERSATION_SOURCE)!.candidates(session, { ...request, query: 'webclaude:' })
-    expect(remote.search).toHaveBeenLastCalledWith({ query: '', provider: 'claude', limit: 50 }, expect.anything())
+    expect(remote.search).toHaveBeenLastCalledWith({ query: '', provider: 'claude', limit: 50, contentBelow: 6 }, expect.anything())
 
     expect(sources.has(PLUGIN_SOURCE)).toBe(true)
     const originalSources = [...sources.keys()]

@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { Loader } from '@deepseek-ai/cordis-plugin-loader'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -9,6 +9,7 @@ import { chatImportCompatibility, missingChatImportApis, upgradeChatImport } fro
 const installBundle = vi.fn()
 import { resolveLocalPlugins } from '../src/local-plugins.ts'
 import { LocalAgentRemote } from '../src/sources/local-agent/remote.ts'
+import { removeTemp } from './helpers/temp.ts'
 
 vi.mock('../src/local-plugins.ts', () => ({ resolveLocalPlugins: vi.fn() }))
 
@@ -23,9 +24,9 @@ beforeEach(async () => {
   await ctx.plugin(Loader, { baseUrl: pathToFileURL(directory).href + '/' })
   await writeFile(join(directory, 'package.json'), JSON.stringify({ dependencies: { 'dsh-chat-import': '0.25.2' }, dsh: { profile: { bundles: ['dsh-chat-import'] } } }))
   vi.mocked(resolveLocalPlugins).mockResolvedValue([{ id: 'import', name: 'dsh-chat-import', label: 'Chat Import', version: '0.25.2', status: 'live' }])
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ name: 'dsh-chat-import', version: '0.26.6' })))
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ name: 'dsh-chat-import', version: '0.27.3' })))
 })
-afterEach(async () => { await ctx.fiber.dispose(); await rm(directory, { recursive: true, force: true }); vi.unstubAllGlobals() })
+afterEach(async () => { await ctx.fiber.dispose(); await removeTemp(directory); vi.unstubAllGlobals() })
 
 it('checks actual capabilities, including incomplete or absent services', () => {
   expect(missingChatImportApis(undefined)).toEqual(['scanDiscover', 'importPath', 'resumeSummary'])
@@ -35,7 +36,16 @@ it('checks actual capabilities, including incomplete or absent services', () => 
 it('reports an old independently loaded plugin and upgrades only its owning profile', async () => {
   expect(await chatImportCompatibility(ctx)).toMatchObject({ state: 'incompatible', version: '0.25.2', canUpgrade: true })
   await upgradeChatImport(ctx)
-  expect(installBundle).toHaveBeenCalledWith('dsh-chat-import@0.26.6', { enabled: true })
+  expect(installBundle).toHaveBeenCalledWith('dsh-chat-import@0.27.3', { enabled: true })
+})
+it('works where cordis keeps the root context only under a symbol (DSH 0.3 and newer)', async () => {
+  const newer = new Proxy(ctx, { get(target, prop, receiver) {
+    if (prop === 'root') throw new Error('cannot get property "root" without inject')
+    return prop === Symbol.for('cordis.root') ? target : Reflect.get(target, prop, receiver)
+  } })
+  expect(await chatImportCompatibility(newer)).toMatchObject({ state: 'incompatible', canUpgrade: true })
+  await upgradeChatImport(newer)
+  expect(await chatImportCompatibility(newer)).toMatchObject({ state: 'restart-required' })
 })
 it('never enables a user-disabled bundle or upgrades a bundled-only provider', async () => {
   await writeFile(join(directory, 'package.json'), JSON.stringify({ dependencies: { 'dsh-chat-import': '0.25.2' }, dsh: { profile: { bundles: [] } } }))
@@ -47,11 +57,11 @@ it('never enables a user-disabled bundle or upgrades a bundled-only provider', a
 })
 it.each(['0.25.2', '0.26.0', '0.26.2'])('rejects registry versions below the minimum: %s', async version => {
   vi.mocked(fetch).mockResolvedValue(Response.json({ name: 'dsh-chat-import', version }))
-  await expect(upgradeChatImport(ctx)).rejects.toThrow('0.26.6')
+  await expect(upgradeChatImport(ctx)).rejects.toThrow('0.27.3')
   expect(installBundle).not.toHaveBeenCalled()
 })
 it('does not downgrade a newer plugin with missing APIs or install an invalid response', async () => {
-  vi.mocked(resolveLocalPlugins).mockResolvedValue([{ id: 'import', name: 'dsh-chat-import', label: 'Chat Import', version: '0.27.0', status: 'live' }])
+  vi.mocked(resolveLocalPlugins).mockResolvedValue([{ id: 'import', name: 'dsh-chat-import', label: 'Chat Import', version: '0.28.0', status: 'live' }])
   await expect(upgradeChatImport(ctx)).rejects.toThrow('No newer')
   vi.mocked(fetch).mockResolvedValue(Response.json({ name: 'other-package', version: '0.99.0' }))
   await expect(upgradeChatImport(ctx)).rejects.toThrow('Invalid')
@@ -77,5 +87,14 @@ it('offers an explicit upgrade for an API-ready 0.26.1 provider so omp can be im
   ctx.provide('chatImport', { scanDiscover() {}, importPath() {}, resumeSummary() {} } as never)
   expect(await chatImportCompatibility(ctx)).toMatchObject({ state: 'incompatible', canUpgrade: true, missing: [] })
   await upgradeChatImport(ctx)
-  expect(installBundle).toHaveBeenCalledWith('dsh-chat-import@0.26.6', { enabled: true })
+  expect(installBundle).toHaveBeenCalledWith('dsh-chat-import@0.27.3', { enabled: true })
+})
+it('updates in place when DSH refuses to install over an existing version (0.3 and newer with HMR)', async () => {
+  const updateBundle = vi.fn(async () => ({ result: { application: 'applied' } }))
+  Object.assign(ctx.get('pluginManager') as object, { updateBundle })
+  installBundle.mockResolvedValue({ application: 'failed', error: { code: 'already-installed' } })
+  await upgradeChatImport(ctx)
+  expect(updateBundle).toHaveBeenCalledWith('dsh-chat-import', '0.27.3')
+  updateBundle.mockResolvedValue({ result: { application: 'failed', error: { code: 'incompatible-version' } } } as never)
+  await expect(upgradeChatImport(ctx)).rejects.toThrow('incompatible-version')
 })

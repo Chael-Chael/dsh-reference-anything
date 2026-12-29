@@ -15,13 +15,17 @@ export function createWebChatClient(provider: TokenProvider, token: string) {
   return provider === 'deepseek' || provider === 'kimi' ? new WebChatTokenClient(provider, token) : new NewWebChatClient(provider, token)
 }
 const origins = { deepseek: 'https://chat.deepseek.com', kimi: 'https://www.kimi.com' }
+/** Hosts that serve signed attachment URLs. They receive no token or cookie. */
+const fileOrigins: Record<'deepseek' | 'kimi', readonly string[]> = { deepseek: [deepseek.DEEPSEEK_FILE_ORIGIN], kimi: [] }
 const scripts = { deepseek, kimi }
 const MAX_JSON_BYTES = 32 * 1024 * 1024
 
+/** Shared by concurrent calls; a failed import is forgotten so the next call tries again. */
+let keyring: Promise<typeof import('@napi-rs/keyring')> | undefined
 /** Native binding loads only when the user connects or reads a connected account. */
 export async function tokenEntry(id: string) {
   try {
-    const { AsyncEntry } = await import('@napi-rs/keyring')
+    const { AsyncEntry } = await (keyring ??= import('@napi-rs/keyring').catch(error => { keyring = undefined; throw error }))
     return credentialEntry(id, key => new AsyncEntry('dsh-reference-anything.web-chat', key, { linux: { store: 'secret-service' } }))
   } catch {
     throw new Error('System credential store unavailable; unlock/configure your OS keyring. No plaintext fallback is used.')
@@ -64,16 +68,17 @@ async function boundedBytes(response: Response, maxBytes: number): Promise<Uint8
 export class WebChatTokenClient {
   constructor(readonly provider: 'deepseek' | 'kimi', private readonly token: string, private readonly fetcher: typeof fetch = fetch) {}
 
-  private async request(path: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+  private async request(path: string, init: RequestInit, signal?: AbortSignal, allowFileHost = false): Promise<Response> {
     const url = new URL(path, origins[this.provider])
-    if (url.origin !== origins[this.provider] || url.username || url.password) {
+    const fileHost = allowFileHost && fileOrigins[this.provider].includes(url.origin)
+    if ((url.origin !== origins[this.provider] && !fileHost) || url.username || url.password) {
       throw new OpenCliError('Provider URL rejected', 'OPENCLI_CONFIGURATION')
     }
     signal?.throwIfAborted()
     try {
       const response = await this.fetcher(url, {
         method: init.method ?? 'GET', body: init.body, redirect: 'error', credentials: 'omit',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${this.token}` },
+        headers: fileHost ? {} : { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${this.token}` },
         signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(20_000)]),
       })
       if (response.status === 401 || response.status === 403 || response.status === 429) {
@@ -162,7 +167,7 @@ export class WebChatTokenClient {
     if (operation === 'attachment') {
       const maxBytes = Number(option('maxBytes'))
       if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0 || maxBytes > 50 * 1024 * 1024) throw new OpenCliError('Invalid attachment limit', 'OPENCLI_CONFIGURATION')
-      const response = await this.request(args[0] ?? '', {}, signal)
+      const response = await this.request(args[0] ?? '', {}, signal, true)
       if (!response.ok) { await response.body?.cancel(); throw new OpenCliError('Attachment unavailable', 'OPENCLI_FAILED') }
       let bytes: Uint8Array
       try { bytes = await boundedBytes(response, maxBytes) }

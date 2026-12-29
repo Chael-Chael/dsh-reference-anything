@@ -2,6 +2,9 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
+    // The build deletes lib/ first, so it must always emit every file.
+    "incremental": false,
+    "tsBuildInfoFile": null,
     "declaration": true,
     "declarationMap": false,
     "sourceMap": false,

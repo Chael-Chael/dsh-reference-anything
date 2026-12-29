@@ -42,6 +42,13 @@ const result = await build({
         source = replace(source, "const { listTraeDatabases } = await import('../sources/trae.mjs')", '')
         source = "import { listTraeDatabases } from '../sources/trae.mjs'\n" + source
       }
+      // Trae CN needs user-supplied keys and writes a decrypted copy of the chats to disk, so the read-only bundle leaves it out.
+      if (file === 'lib/discovery/registry.mjs') source = replace(replace(source, 'traeSource, traeCnSource, hermesSource', 'traeSource, hermesSource'), 'traeSource, traeCnSource, doubaoSource', 'traeSource, doubaoSource')
+      if (file === 'lib/tools/import-sources.mjs') {
+        const kept = source.replace(/^    \{\r?\n      format: 'trae-cn',\r?\n[\s\S]*?^    \},\r?\n/m, '')
+        if (kept === source) throw new Error('Upstream patch no longer applies: trae-cn import source')
+        source = kept
+      }
       if (file === 'lib/discovery-host.mjs') source = replace(source, 'const DB_SUMMARY_READERS =', 'export const DB_SUMMARY_READERS =')
       if (file === 'lib/tools/import-sources.mjs') {
         // Remove mutation callbacks before bundling so their imports disappear.
@@ -91,13 +98,61 @@ const result = await build({
         // The DB reader already normalizes messages to parts before conversion.
         source = replace(source, '|| textFromValue(message && message.body)', '|| textFromValue(message && message.parts)\n    || textFromValue(message && message.body)')
       }
+      if (file === 'lib/convert/opencowork.mjs') {
+        // Scanned ids carry no layout prefix, so a prefixed source id never matches the requested session.
+        source = replace(source, 'sourceId: stableId,', 'sourceId: sourceId || stableId,')
+      }
+      // Reading one session must not load and parse every other session of its database.
+      if (file === 'lib/sources/opencode.mjs') {
+        source = replace(source, 'const sessions = readDb(path, { fullHistory: args.fullHistory === true, filter })', 'const sessions = readDb(path, { fullHistory: args.fullHistory === true, filter, sessionIds: sessionSelection(args) })')
+        const skip = 'if (options.sessionIds && !options.sessionIds.includes(row.id)) continue\n'
+        source = replace(source, 'for (const row of sessionRows) {\n', 'for (const row of sessionRows) {\n      ' + skip)
+        source = replace(source, 'for (const row of rows) {\n', 'for (const row of rows) {\n    ' + skip)
+      }
+      if (file === 'lib/sources/goose.mjs' || file === 'lib/sources/crush.mjs') {
+        const read = file === 'lib/sources/goose.mjs' ? 'readGooseDb' : 'readCrushDb'
+        source = replace(source, `export function ${read}(dbPath) {`, `export function ${read}(dbPath, sessionIds) {`)
+        source = replace(source, `function ${read}OrThrow(path) {\n  const sessions = ${read}(path)`, `function ${read}OrThrow(path, sessionIds) {\n  const sessions = ${read}(path, sessionIds)`)
+        source = replace(source, `const sessions = ${read}OrThrow(path)`, `const sessions = ${read}OrThrow(path, sessionSelection(args))`)
+        source = replace(source, 'for (const row of read.rows) {\n', 'for (const row of read.rows) {\n      if (sessionIds && !sessionIds.includes(row.id)) continue\n')
+      }
+      if (file === 'lib/sources/kilocode.mjs') {
+        source = replace(source, '    fullHistory: options.fullHistory === true,\n', '    fullHistory: options.fullHistory === true,\n    sessionIds: options.sessionIds,\n')
+      }
+      if (file === 'lib/sources/zcode.mjs') {
+        source = replace(source, 'export function readZcodeDb(dbPath) {', 'export function readZcodeDb(dbPath, sessionIds) {')
+        source = replace(source, 'for (const row of sessionRows) {\n', 'for (const row of sessionRows) {\n      if (sessionIds && !sessionIds.includes(row.id)) continue\n')
+        source = replace(source, 'function readZcodeTarget(path) {', 'function readZcodeTarget(path, sessionIds) {')
+        source = replace(source, 'return readZcodeDb(path)', 'return readZcodeDb(path, sessionIds)')
+        source = replace(source, '  const sessions = readZcodeTarget(readPath)\n  const results', '  const sessions = readZcodeTarget(readPath, zcodeId ? [zcodeId] : sessionSelection(args))\n  const results')
+      }
+      if (file === 'lib/sources/opencowork.mjs') {
+        source = replace(source, 'export function readOpencoworkDb(dbPath) {', 'export function readOpencoworkDb(dbPath, sessionIds) {')
+        source = replace(source, '(db, read) => read.rows.map((row) => {', '(db, read) => read.rows.filter((row) => !sessionIds || sessionIds.includes(row.id)).map((row) => {')
+        source = replace(source, 'function readOpencoworkDbOrThrow(path) {\n  const sessions = readOpencoworkDb(path)', 'function readOpencoworkDbOrThrow(path, sessionIds) {\n  const sessions = readOpencoworkDb(path, sessionIds)')
+        source = replace(source, 'const sessions = readOpencoworkDbOrThrow(path)', 'const sessions = readOpencoworkDbOrThrow(path, sessionSelection(args))')
+      }
+      if (file === 'lib/sources/zed.mjs') {
+        source = replace(source, 'export function readZedDb(dbPath) {', 'export function readZedDb(dbPath, sessionIds) {')
+        source = replace(source, '      const thread = decodeThreadRow(row)\n', '      if (sessionIds && !sessionIds.includes(row.id)) continue\n      const thread = decodeThreadRow(row)\n')
+        source = replace(source, 'function readZedDbOrThrow(path) {\n  const decoded = readZedDb(path)', 'function readZedDbOrThrow(path, sessionIds) {\n  const decoded = readZedDb(path, sessionIds)')
+        source = replace(source, 'const decoded = readZedDbOrThrow(path)\n  const results', 'const decoded = readZedDbOrThrow(path, sessionSelection(args))\n  const results')
+      }
+      if (file === 'lib/sources/hermes.mjs') {
+        source = replace(source, 'export function readHermesDb(dbPath) {', 'export function readHermesDb(dbPath, sessionIds) {')
+        source = replace(source, '      const messages = []\n      if (messagesOf) {', '      if (sessionIds && !sessionIds.includes(id)) continue\n      const messages = []\n      if (messagesOf) {')
+      }
+      if (file === 'lib/import-variants.mjs') {
+        source = replace(source, '  const all = sessions ?? readHermesDb(path)\n', '  const all = sessions ?? readHermesDb(path, args.sessionIds)\n')
+      }
       return { contents: source, loader: 'js', resolveDir: dirname(args.path) }
     })
   } }],
 })
 const outputPath = resolve(snapshot, outputName)
 let output = result.outputFiles[0].text
-output = output.replaceAll(root.replaceAll('\\', '/'), 'dsh-chat-import@' + pkg.version)
+// esbuild comments name inputs relative to this repository, or absolutely when upstream is on another drive.
+for (const path of [root, relative(process.cwd(), root)]) output = output.replaceAll(path.replaceAll('\\', '/'), 'dsh-chat-import@' + pkg.version)
 if (/\b(?:writeFile|writeFileSync|mkdir|unlink|rename|createSession|rememberImport)\b/.test(output)) throw new Error('Mutation code leaked into the read-only bundle')
 outputs.set(outputPath, '// Generated by scripts/vendor-chat-import-reader.mjs; see adjacent licenses.\n' + output)
 }

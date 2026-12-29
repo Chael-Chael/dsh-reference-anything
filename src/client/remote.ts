@@ -1,7 +1,8 @@
 import type { RemoteResult, TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { CORE_INVOCATIONS, DRIVE_INVOCATIONS, LOCAL_AGENT_INVOCATIONS, LOCAL_PLUGIN_INVOCATIONS, REMOTE_PACKAGES, REMOTE_SERVICE_KEYS, WEB_CHAT_INVOCATIONS } from '../contract.ts'
-import type { ChatProvider, LocalAgent, SettingsRecord } from '../wire.ts'
+import type { ChatProvider, GuideState, LocalAgent, OnboardingStatus, SettingsRecord } from '../wire.ts'
 import type { ChatImportCompatibility } from '../chat-import-compatibility.ts'
+import type { ReferenceMenuCatalog, ReferenceMenuItem } from '../reference-source.ts'
 
 /** The stored facts about one mirrored conversation, shared by both list surfaces. */
 export interface ConversationRow {
@@ -15,8 +16,10 @@ export interface SearchResult extends ConversationRow {
   snippet?: string
 }
 /** One local-agent transcript offered by the `@` menu; `id` is source-scoped, not a URI. */
-export interface AgentCandidate { id: string; kind: string; label: string; provider: string; updatedAt?: number; referenceId?: string; importOnly?: boolean; importStatus?: 'imported' | 'partial' | 'not-imported' | 'archived'; warning?: string }
-export interface AgentStats { agent: LocalAgent; conversations: number; error?: string; unavailable?: boolean; paths?: string[]; readable?: boolean }
+export interface AgentCandidate { id: string; kind: string; label: string; provider: string; updatedAt?: number; referenceId?: string; importOnly?: boolean; importStatus?: 'imported' | 'partial' | 'not-imported' | 'archived'; warning?: string
+  /** Lowercased title, project and path; present only in a catalog, for local filtering. */
+  match?: string }
+export interface AgentStats { agent: LocalAgent; /** 0 for an Agent that is off: it is not counted. */ conversations: number; /** Its folder is on this computer. */ detected?: boolean; error?: string; unavailable?: boolean; paths?: string[]; readable?: boolean }
 /** One cloud-drive file offered by the `@` menu; `origin` is a display path, never a URL. */
 export interface DriveCandidate { id: string; label: string; provider: string; origin?: string; updatedAt?: number; searchIncomplete?: boolean; isDirectory?: boolean }
 export interface LocalPluginCandidate {
@@ -51,7 +54,9 @@ export interface ProviderStats {
 export interface SyncStatus {
   jobId: string; status: 'running' | 'complete' | 'partial' | 'cancelled' | 'failed'; providers: ChatProvider[]
   provider?: ChatProvider; completed: number; total: number
-  providerProgress: Array<{ provider: ChatProvider; phase: 'listing' | 'syncing' | 'complete' | 'failed' | 'cancelled'; completed: number; total: number; error?: string }>
+  providerProgress: Array<{ provider: ChatProvider; phase: 'listing' | 'syncing' | 'complete' | 'partial' | 'failed' | 'cancelled'; completed: number; total: number; error?: string
+    /** The failure was a missing or expired login, which only the user can fix. */
+    signedOut?: boolean }>
   error?: string
 }
 
@@ -134,9 +139,11 @@ export interface ReferenceAnythingRemoteFace {
   chatImportUpgradeInstall(signal?: AbortSignal): Promise<RemoteResult<ChatImportCompatibility>>
   agentImport(agentId: string, input: { id: string }, signal?: AbortSignal): Promise<RemoteResult<string>>
   agentSearch(agentId: string, input: { query: string; limit: number; kind?: LocalAgent }, signal?: AbortSignal): Promise<RemoteResult<readonly AgentCandidate[]>>
+  agentCatalog(agentId: string, signal?: AbortSignal): Promise<RemoteResult<{ readonly items: readonly AgentCandidate[]; readonly complete: boolean }>>
   agentStats(signal?: AbortSignal): Promise<RemoteResult<readonly AgentStats[]>>
   driveSearch(input: { query: string; limit: number }, signal?: AbortSignal): Promise<RemoteResult<readonly DriveCandidate[]>>
-  search(input: { query: string; provider?: ChatProvider; limit: number }, signal?: AbortSignal): Promise<RemoteResult<readonly SearchResult[]>>
+  search(input: { query: string; provider?: ChatProvider; limit: number; contentBelow?: number }, signal?: AbortSignal): Promise<RemoteResult<readonly SearchResult[]>>
+  catalog(signal?: AbortSignal): Promise<RemoteResult<{ readonly items: readonly SearchResult[]; readonly complete: boolean; readonly bodies?: boolean }>>
   health(signal?: AbortSignal): Promise<RemoteResult<Health>>
   quickHealth(signal?: AbortSignal): Promise<RemoteResult<Health>>
   profiles(signal?: AbortSignal): Promise<RemoteResult<readonly BrowserProfile[]>>
@@ -154,11 +161,15 @@ export interface ReferenceAnythingRemoteFace {
   syncCancel(input: { jobId: string }): Promise<RemoteResult<boolean>>
   settingsGet(): Promise<RemoteResult<SettingsRecord>>
   settingsUpdate(settings: SettingsRecord): Promise<RemoteResult<SettingsRecord>>
+  onboardingGet(): Promise<RemoteResult<OnboardingStatus>>
+  onboardingSet(input: { guide: GuideState }): Promise<RemoteResult<OnboardingStatus>>
   openDownloadDirectory(signal?: AbortSignal): Promise<RemoteResult<boolean>>
   browse(input: { query: string; provider?: ChatProvider; limit: number; offset: number }, signal?: AbortSignal): Promise<RemoteResult<BrowsePage>>
   deleteConversation(input: { uriId: string }, signal?: AbortSignal): Promise<RemoteResult<boolean>>
   storageStats(): Promise<RemoteResult<StorageStats>>
   sources(signal?: AbortSignal): Promise<RemoteResult<readonly string[]>>
+  referenceCatalog(input: { source: string }, signal?: AbortSignal): Promise<RemoteResult<ReferenceMenuCatalog>>
+  referenceSearch(input: { source: string; query: string; limit: number }, signal?: AbortSignal): Promise<RemoteResult<readonly ReferenceMenuItem[]>>
   driveStatus(signal?: AbortSignal): Promise<RemoteResult<{ systemTempDirectory: string }>>
   clearProvider(input: { provider: ChatProvider }, signal?: AbortSignal): Promise<RemoteResult<number>>
   clearRemoteMissing(signal?: AbortSignal): Promise<RemoteResult<number>>

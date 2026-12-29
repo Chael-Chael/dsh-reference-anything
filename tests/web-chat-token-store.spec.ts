@@ -57,6 +57,15 @@ describe('OS-only web credentials', () => {
     expect(native.remove).toHaveBeenCalledOnce()
   })
 
+  it('switches on the connected platform only', async () => {
+    const { service } = serviceFixture()
+    await (service as unknown as { store: { setSettings(value: unknown): Promise<void> } }).store.setSettings({ ...service.getSettings(), enabledProviders: [] })
+    vi.spyOn(OpenCliRunner.prototype, 'captureToken').mockResolvedValue('synthetic-secret')
+    vi.spyOn(WebChatTokenClient.prototype, 'identity').mockResolvedValue({ identity: 'account', accountScope: 'a'.repeat(64) })
+    expect((await service.connectToken('kimi', false)).enabledProviders).toEqual(['kimi'])
+    expect((await service.connectToken('deepseek', false)).enabledProviders).toEqual(['kimi', 'deepseek'])
+  })
+
   it('does not mark connected or save plaintext when the keyring rejects a write', async () => {
     const { service, writes } = serviceFixture()
     vi.spyOn(OpenCliRunner.prototype, 'captureToken').mockResolvedValue('synthetic-secret')

@@ -35,7 +35,7 @@ To reuse another plugin, find its package under `{{profileDir}}/node_modules` an
 | The user wants | Build |
 | --- | --- |
 | Only the model reads it | Host half only |
-| To pick items with `@` | Host half + Remote + browser half (the example below) |
+| To pick items with `@` | Host half (with `catalog`) + a one-call browser half (the example below); no Remote |
 | Settings the user can change | `ctx.references.defineSettings(sourceId, { schema, defaults })` in the Host half |
 
 Contract rules (break one and the source misbehaves):
@@ -44,27 +44,27 @@ Contract rules (break one and the source misbehaves):
 - `source` is permanent once used: saved references and grants store it. Use lowercase letters, digits and `-`, starting with a letter. The model calls `reference({ source, id, op, args })` with exactly your ids.
 - Only the user's `@` grants reading: list and title search work without it, but `read` and searching inside an id need the user to have `@`-mentioned that id. Do not try to work around this.
 - `load(id, signal)` returns `{ title, content: [{ role?, text }], children? }` and **throws** when the item is missing or not allowed (`referenceError('NOT_FOUND' | 'SOURCE_DISABLED' | 'UNAUTHORIZED' | 'SOURCE_UNAVAILABLE', message)`). An empty success reads as "the item is empty". Recheck your own switches, folder or account on every call. File content uses `role: 'document'`.
-- `list(query, args, call)` returns `{ items: [{ id, title, updatedAt? }] }` and matches metadata only; never put body text in a title.
+- `list(query, args, call)` returns `{ items: [{ id, title, updatedAt? }] }` and matches metadata only; never put body text in a title. It also answers the `@` menu when there is no complete catalog.
+- `catalog(signal)` (optional, recommended for an `@` group) returns every item's metadata at once: `{ items: [{ id, title, subtitle?, updatedAt?, match? }], complete? }`. The core caches it and filters it in the browser on every keystroke, so typing never waits for the Host. Set `complete: false` when it is only part of the source (for example a remote API with thousands of items): the menu then also calls `list`. `match` is extra lowercase text to match against, such as a folder name; the title is used when absent. Keep it to metadata.
 - Paging, `next` continuation, literal search, revision checks and the `@` preview come from the SDK; you never compute positions.
 - Optional children: `children: [{ key, title, kind: 'image' | 'file' | 'text', item? }]` plus `fetch(id, child, maxBytes)` returning bytes; the core saves the file (cap from `files.maxBytes`) and adds pixels for images up to 10 MiB.
 - A data source with its own server-side paging may implement the plugin interface directly; then check it with `readAllText` (following `next` must reproduce every record exactly).
-- Typert accepts one contribution per package name: use the plugin's own package name, never `dsh-reference-anything`.
-- Mount the Host Remote inside `ctx.inject(['typert'], ...)` so the source still works for the model without Typert.
-- A browser group inserts with `formatReferenceMention(ref, label)`; `appearance` is only `file`, `folder` or `session`.
+- The browser half registers `defineReferenceGroup({ id, label, source, aliases?, icon?, appearance?, row? })` from `dsh-reference-anything/sdk`. The core's generic Remote answers it from your Host source, so you write no Remote, no Typert registration, no debounce and no cache. `appearance` is only `file`, `folder` or `session`; `row(item)` changes how one row is shown.
+- Only when a group needs something the menu engine cannot do (action rows, drill-down) write `create(options)` yourself; insert with `formatReferenceMention(ref, label)` and call `options.references.find(source, query, limit, signal)` for rows. A Remote of your own is then mounted inside `ctx.inject(['typert'], ...)` under your own package name, never `dsh-reference-anything`.
 
 ## 3. Scaffold
 
-Create `{{pluginRoot}}/<package-name>/`. Name the package `dsh-reference-<thing>` and check the name is not already in `{{profileDir}}/package.json`. Lay it out like the example at the end, renaming the package name, `SERVICE`, `SOURCE_ID`, the patch row id (`reference-<thing>`) and the group id.
+Create `{{pluginRoot}}/<package-name>/`. Name the package `dsh-reference-<thing>` and check the name is not already in `{{profileDir}}/package.json`. Lay it out like the example at the end, renaming the package name, `SOURCE_ID`, the patch row id (`reference-<thing>`) and the group id.
 
 Install what the code imports, at the DSH version, into the plugin directory itself:
 
 ```sh
 npm init -y   # then replace package.json with one shaped like the example's
-npm install -D esbuild typescript @deepseek-ai/cordis@{{dshVersion}} @deepseek-ai/dsh-typert-protocol@{{dshVersion}} @deepseek-ai/dsh-typert-registry@{{dshVersion}} @deepseek-ai/dsh-api-remotes@{{dshVersion}} @deepseek-ai/dsh-client-ui-input-trigger@{{dshVersion}} @deepseek-ai/schemastery zod
+npm install -D esbuild typescript @deepseek-ai/cordis@{{dshVersion}} @deepseek-ai/dsh-client-ui-input-trigger@{{dshVersion}} @deepseek-ai/schemastery zod
 npm install -D "dsh-reference-anything@link:{{raDir}}"
 ```
 
-Runtime dependencies the Host half needs (`zod`, `@deepseek-ai/schemastery`, `@deepseek-ai/dsh-typert-protocol`, plus anything for the origin) go in `dependencies`, so they resolve from the plugin's own `node_modules`.
+Runtime dependencies the Host half needs (`zod`, `@deepseek-ai/schemastery`, plus anything for the origin) go in `dependencies`, so they resolve from the plugin's own `node_modules`.
 
 ### Build
 
@@ -111,4 +111,4 @@ Report what you built, where it lives, and anything you could not verify.
 
 ## Example: notes in one directory
 
-A complete source with a Host half, a Remote and an `@` group.
+A complete source with a Host half and an `@` group; the core serves the menu from `catalog`.

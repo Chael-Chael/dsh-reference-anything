@@ -36,22 +36,13 @@ the MIT License. The adapted source paths are:
 OpenCLI is not redistributed by this package. It is an external runtime
 dependency licensed under Apache-2.0.
 
-## Local agent transcript formats
+## Local agent transcript locations
 
-The transcript formats read by `src/sources/local-agent/adapters/` were
+The default history locations in `src/sources/local-agent/registry.ts` were
 determined from `Nwflower/dsh-chat-import` at commit
-`0fb7d9c479dd7f56edc61c8c633b883abdae3dfd`, whose `lib/convert/*.mjs` converters
-and default root layouts are the documentation of record for the twelve formats
-this package could not validate against a local corpus.
-
-dsh-chat-import is licensed under the MIT License. Nothing is copied from it:
-that project imports transcripts into DSH's session store, while this one only
-reads them in place, so the adapters here are separate implementations against
-the same record shapes. The attribution is for the format knowledge, which is the
-part that was genuinely reused.
-
-Claude Code and Codex were additionally validated against real transcripts on the
-developer's own machine and do not rest on that source.
+`0fb7d9c479dd7f56edc61c8c633b883abdae3dfd`, licensed under the MIT License. The
+scanners and parsers themselves are bundled; see "Bundled conversation scanners
+and readers" below.
 
 ## Cloud drives
 
@@ -118,3 +109,7 @@ Copyright (c) 2026 Kubai087 and the Kubai Icons contributors
 ## BoardUI
 
 `RimLight` in `src/client/components.tsx` ports the light band of the BoardUI `composer-loader` component (MIT, https://github.com/mertcanesmergul/boardui), used on the Settings "next source" card.
+
+## Handwritten hint in the settings page
+
+`src/client/handwriting.ts` contains outlines of a few characters from Long Cang (Copyright 2018 The Long Cang Project Authors, https://github.com/googlefonts/longcang) and Caveat (Copyright 2014 The Caveat Project Authors, https://github.com/googlefonts/caveat), both under the SIL Open Font License 1.1: https://openfontlicense.org

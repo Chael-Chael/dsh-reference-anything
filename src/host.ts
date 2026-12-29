@@ -4,10 +4,13 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { REMOTE_SERVICE_KEYS } from './contract.ts'
 import { LOCAL_PLUGIN_SETTINGS_ID, type LocalPluginSettings } from './local-plugin-settings.ts'
 import { defaultMenuSettings, menuSettingsSchema, type MenuSettings } from './menu-settings.ts'
+import { isFreshInstall, onboardingSchema, type OnboardingRecord } from './onboarding.ts'
 import { memorySettings, type SourceSettingsHandle } from './settings.ts'
 import { referenceAnythingDomainSpec, settingsRecordSchema, type SettingsRecord } from './store/spec.ts'
 import { PACKAGE_NAME, PackageUpdateManager, type PackageUpdateResult, type PackageUpdateStatus } from './update.ts'
 import { ReferenceAnythingError } from './errors.ts'
+import type { GuideState, OnboardingStatus } from './wire.ts'
+import { MENU_CATALOG_MAX, type ReferenceMenuCatalog, type ReferenceMenuItem, type ReferenceMenuSource } from './reference-source.ts'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type {} from './index.ts'
@@ -18,6 +21,7 @@ import type {} from './sources/cloud-drive/index.ts'
 /** Settings handles owned by the plugin that mounts this Remote. */
 export interface RemoteSettings {
   readonly menu: SourceSettingsHandle<MenuSettings>
+  readonly onboarding: SourceSettingsHandle<OnboardingRecord>
 }
 
 export class ReferenceAnythingRemote extends TypertRemoteService {
@@ -28,6 +32,7 @@ export class ReferenceAnythingRemote extends TypertRemoteService {
     super(ctx, REMOTE_SERVICE_KEYS.core)
     this.owned = owned ?? {
       menu: memorySettings(menuSettingsSchema, defaultMenuSettings()),
+      onboarding: memorySettings(onboardingSchema, { guide: 'none' }),
     }
     this.packageUpdates = packageUpdates ?? createPackageUpdates(ctx)
   }
@@ -39,6 +44,31 @@ export class ReferenceAnythingRemote extends TypertRemoteService {
     return references ? [...new Set([...references.sourceIds(), ...references.settingsIds()])] : []
   }
 
+  /**
+   * A source's whole `@` menu list, for sources built with `defineReferenceSource`.
+   * Metadata only: nothing here grants reading. A source without a catalog
+   * answers an empty, incomplete one so the menu falls back to {@link referenceSearch}.
+   */
+  async referenceCatalog(input: { source: string }, signal: AbortSignal): Promise<ReferenceMenuCatalog> {
+    const menu = this.menuOf(input.source)
+    if (!menu.catalog) return { items: [], complete: false }
+    const value = await menu.catalog(signal)
+    return { items: value.items.slice(0, MENU_CATALOG_MAX), complete: value.complete && value.items.length <= MENU_CATALOG_MAX }
+  }
+
+  /** One `@` menu search in a source; same rows as its `list`. */
+  async referenceSearch(input: { source: string; query: string; limit: number }, signal: AbortSignal): Promise<ReferenceMenuItem[]> {
+    const menu = this.menuOf(input.source)
+    if (!menu.search) return []
+    return [...await menu.search(input.query, Math.max(1, Math.min(100, input.limit)), signal)].slice(0, input.limit)
+  }
+
+  private menuOf(source: string): ReferenceMenuSource {
+    const menu = this.ctx.get('references')?.plugin(source)?.menu
+    if (!menu) throw new ReferenceAnythingError(`no loaded source ${JSON.stringify(source)} offers an @ menu`, 'SOURCE_UNKNOWN')
+    return menu
+  }
+
   updateStatus(signal: AbortSignal): Promise<PackageUpdateStatus> { return this.packageUpdates.status(signal) }
   checkUpdate(signal: AbortSignal): Promise<PackageUpdateStatus> { return this.packageUpdates.check(signal) }
   async installUpdate(signal: AbortSignal): Promise<PackageUpdateResult> {
@@ -46,6 +76,26 @@ export class ReferenceAnythingRemote extends TypertRemoteService {
       throw new ReferenceAnythingError('wait for the current conversation sync to finish before updating', 'REFERENCE_SYNC_IN_PROGRESS')
     }
     return this.packageUpdates.update(signal)
+  }
+
+  /** Whether this is a new installation, and how far the first-run guide got. */
+  onboardingGet(): OnboardingStatus {
+    const fresh = isFreshInstall(this.ctx.get('references')?.storedSettings(), this.ctx.get('referenceChatHistory')?.untouched())
+    return { ...(fresh === undefined ? {} : { fresh }), guide: this.owned.onboarding.get().guide }
+  }
+
+  private guideWrites = Promise.resolve()
+
+  /** Serialize writes so a delayed start cannot reopen a dismissed guide. */
+  async onboardingSet(input: { guide: GuideState }): Promise<OnboardingStatus> {
+    const write = this.guideWrites.then(async () => {
+      const current = this.owned.onboarding.get().guide
+      if (current === 'finished' || current === 'skipped') return
+      await this.owned.onboarding.update({ guide: input.guide })
+    })
+    this.guideWrites = write.catch(() => {})
+    await write
+    return this.onboardingGet()
   }
 
   /**

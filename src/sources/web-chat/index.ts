@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { isTokenProvider, readToken, tokenEntry, createWebChatClient, type TokenProvider } from '../../web-chat-token.ts'
 import type { ProviderTurnRow } from '../../store/store.ts'
 import { ReferenceAnythingError } from '../../errors.ts'
+import { untouchedRecord } from '../../onboarding.ts'
 import { parseProviderQuery } from '../../search.ts'
 import { validateDownloadDirectory } from '../../download-directory.ts'
 import type {} from '../../index.ts'
@@ -20,6 +21,9 @@ import { mountRemote } from '../../remote-mount.ts'
 import { WEB_CHAT_TYPERT_MANIFEST } from '../../typert.ts'
 import { WebChatRemote } from './remote.ts'
 import { webReferencePlugin } from './document.ts'
+
+/** Conversations one `@` menu catalog carries; past this the menu searches on the Host. */
+const CONVERSATION_CATALOG_MAX = 5000
 
 export { parseProviderQuery }
 
@@ -220,16 +224,42 @@ export default class WebChatHistoryService extends Service implements ReferenceS
     }
   }
 
-  async search(query: string, provider: ChatProvider | undefined, limit: number, signal?: AbortSignal): Promise<ConversationSearchResult[]> {
+  async search(query: string, provider: ChatProvider | undefined, limit: number, signal?: AbortSignal, contentBelow?: number): Promise<ConversationSearchResult[]> {
     signal?.throwIfAborted()
     const parsed = parseProviderQuery(query)
-    return this
-      .listEnabled(parsed.query, provider ?? parsed.provider, Math.max(1, Math.min(100, limit)))
+    const scoped = provider ?? parsed.provider
+    const bounded = Math.max(1, Math.min(100, limit))
+    if (scoped !== undefined && !this.providerEnabled(scoped)) return []
+    const allOn = PROVIDERS.every(item => this.providerEnabled(item))
+    const rows = await this.store.listYielding(parsed.query, scoped, allOn ? bounded : Math.min(1000, bounded * PROVIDERS.length), {
+      ...(contentBelow === undefined ? {} : { contentBelow }), ...(signal ? { signal } : {}),
+    })
+    return (allOn ? rows : rows.filter(({ row }) => this.providerEnabled(row.provider))).slice(0, bounded)
       .map(({ key, row, via, snippet }) => ({
         uriId: key, provider: row.provider, title: row.title, url: row.url, updatedAt: row.updatedAt,
         turnCount: row.messageCount, partial: row.partial, syncedAt: row.syncedAt,
         matchedVia: via, ...(snippet ? { snippet } : {}),
       }))
+  }
+
+  /**
+   * Metadata of every conversation the `@` menu may show, newest first, so
+   * title matching runs in the browser. Same rows and order as an empty
+   * {@link search}; no bodies, no snippets, no grants.
+   */
+  async catalog(signal?: AbortSignal): Promise<{ items: ConversationSearchResult[]; complete: boolean; bodies: boolean }> {
+    signal?.throwIfAborted()
+    const rows = (await this.store.listYielding('', undefined, CONVERSATION_CATALOG_MAX + 1, signal ? { signal } : {}))
+      .filter(({ row }) => this.providerEnabled(row.provider))
+    return {
+      complete: rows.length <= CONVERSATION_CATALOG_MAX,
+      // Metadata-only mirrors store no bodies, so a body search can find nothing.
+      bodies: this.store.revisions.size > 0,
+      items: rows.slice(0, CONVERSATION_CATALOG_MAX).map(({ key, row }) => ({
+        uriId: key, provider: row.provider, title: row.title, url: row.url, updatedAt: row.updatedAt,
+        turnCount: row.messageCount, partial: row.partial, syncedAt: row.syncedAt, matchedVia: 'recent' as const,
+      })),
+    }
   }
 
   stats() { return this.store.stats(PROVIDERS) }
@@ -276,6 +306,11 @@ export default class WebChatHistoryService extends Service implements ReferenceS
   syncStates() { return this.store.syncStateSummary() }
 
   getSettings(): SettingsRecord { return this.store.settings }
+  /** Whether the user never changed a setting here nor synced a chat. */
+  untouched(): boolean {
+    return [...this.store.conversations.entries()].length === 0 && [...this.store.syncStates.entries()].length === 0
+      && untouchedRecord(this.store.settings)
+  }
   async restartDaemon(signal?: AbortSignal): Promise<boolean> {
     const runner = this.runner()
     await runner.restartDaemon(signal)
@@ -390,7 +425,9 @@ export default class WebChatHistoryService extends Service implements ReferenceS
         try { await entry.setPassword(JSON.stringify({ token, accountScope })) }
         catch { throw new Error('Could not save the credential to the system keyring; no plaintext copy was saved') }
         this.tokenControllers.get(provider)?.abort()
-        try { await this.store.setSettings({ ...this.store.settings, tokenAccounts: { ...this.store.settings.tokenAccounts, [provider]: id } }) }
+        const { enabledProviders } = this.store.settings
+        // Connecting an account is what switches its platform on, and only that one.
+        try { await this.store.setSettings({ ...this.store.settings, enabledProviders: [...new Set([...enabledProviders, provider])], tokenAccounts: { ...this.store.settings.tokenAccounts, [provider]: id } }) }
         catch (error) { if (!previousId) await entry.deletePassword(); throw error }
       }
       this.tokenControllers.set(provider, new AbortController())

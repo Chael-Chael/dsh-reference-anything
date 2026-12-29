@@ -1,5 +1,5 @@
 import type { InputTriggerCandidate, InputTriggerServiceContract, MenuState } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
-import type { PickerSettings } from '../wire.ts'
+import { pickerRows, type PickerSettings } from '../wire.ts'
 
 export const OFFICIAL_SESSION_GROUP = 'reference-anything:official-sessions'
 const orderKeys = { reference: 'files', [OFFICIAL_SESSION_GROUP]: 'sessions', Commands: 'commands', Skills: 'skills', 'Local agent conversations': 'agents', 'External conversations': 'conversations', 'Cloud drive files': 'drives', 'All local plugins': 'plugins' } as const
@@ -48,7 +48,7 @@ export function adoptOfficialReferenceMenu(service: InputTriggerServiceContract,
       if (!group) return next
       const options = settings()
       const fileBrowsing = (controller.headers?.getSnapshot().get('reference')?.length ?? 0) > 1
-      const key = JSON.stringify([options.displayMode, options.files, options.sessions, fileBrowsing])
+      const key = JSON.stringify([options.displayMode, options.exactRows, options.files, options.sessions, fileBrowsing])
       if (!dirty && key === projectionKey && group.items === projected) return arrange(next, group)
       if (group.items !== projected) raw = group.items
       projectionKey = key; dirty = false
@@ -74,7 +74,7 @@ export function adoptOfficialReferenceMenu(service: InputTriggerServiceContract,
       else for (const [section, { kind, rows: all }] of sections) {
         if (!options[kind].enabled) continue
         if (options.displayMode === 'native-scroll') { rows.push(...all); continue }
-        const limit = options[kind].limit
+        const limit = pickerRows(options[kind].limit, next.hit.query.trim() !== '', options.exactRows)
         const count = Math.max(limit, counts.get(section) ?? limit)
         rows.push(...all.slice(0, count))
         const action = (name: string, count: number) => {

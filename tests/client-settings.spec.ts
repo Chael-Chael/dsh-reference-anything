@@ -1,10 +1,11 @@
 import { AGENT_ICON_SVG, AGENT_ICON_MONO_URI } from '../src/client/agent-icons.ts'
 import { describe, expect, it } from 'vitest'
+import { REFERENCE_ANYTHING_LOGO } from '../src/client/logo.ts'
 import { defaultPickerSettings, pickerSettingsSchema, samePickerSettings, settingsRecordSchema } from '../src/wire.ts'
 import { OPENCLI_EXTENSION_STORE_URL, runSetupSequence, setupReady } from '../src/client/health.ts'
 import type { Health } from '../src/client/remote.ts'
 import { AGENT_KINDS } from '../src/sources/local-agent/registry.ts'
-import { ALL_LOCAL_AGENTS, READABLE_LOCAL_AGENTS } from '../src/wire.ts'
+import { ALL_LOCAL_AGENTS, DEFAULT_ENABLED_AGENTS, READABLE_LOCAL_AGENTS } from '../src/wire.ts'
 
 const healthy: Health = {
   version: '1.8.6', daemon: 'Daemon: running (PID 1)', pluginInstalled: true, updateAvailable: false,
@@ -24,7 +25,7 @@ describe('settings source registration guard', () => {
   })
   it('keeps the durable local-agent enum identical to the runtime registry', () => {
     expect(READABLE_LOCAL_AGENTS).toEqual(AGENT_KINDS)
-    expect(ALL_LOCAL_AGENTS).toHaveLength(36)
+    expect(ALL_LOCAL_AGENTS).toHaveLength(38)
     for (const agent of ALL_LOCAL_AGENTS) {
       expect(AGENT_ICON_SVG[agent]).toContain('<svg')
       const mono = decodeURIComponent(AGENT_ICON_MONO_URI[agent]!)
@@ -54,7 +55,8 @@ describe('settings source registration guard', () => {
     expect(value).toMatchObject({ syncOnStartup: false, syncHistoryDays: null, includeThinking: false, inputRenderMode: 'pill', cloudDriveDownloadDirectory: '' })
     expect(value).not.toHaveProperty('referenceUiMode')
     expect(value.enabledProviders).toEqual(['chatgpt', 'claude', 'gemini', 'deepseek', 'grok', 'kimi'])
-    expect(value.enabledAgents).toEqual(ALL_LOCAL_AGENTS)
+    // Agents added in a later version stay off until the user turns them on.
+    expect(value.enabledAgents).toEqual(DEFAULT_ENABLED_AGENTS)
     expect(settingsRecordSchema.parse({ ...value, enabledAgents: ['codex'], agentDirectories: { trae: 'D:/extra' } })).toMatchObject({ enabledAgents: ['codex'], agentDirectories: { trae: 'D:/extra' } })
   })
 
@@ -94,7 +96,8 @@ describe('settings source registration guard', () => {
       opencliPath: 'opencli', profile: '', detailConcurrency: 2, autoSync: false,
       autoSyncMinutes: 60, historyMode: 'metadata-only', picker: saved,
     })
-    expect(value.picker).toEqual(defaultPickerSettings())
+    // The missing group gets the place it had among the orders saved with that record.
+    expect(value.picker).toEqual({ ...defaultPickerSettings(), agents: { ...defaultPickerSettings().agents, order: 25 } })
   })
 
   it('treats an unchanged picker returned by an unrelated settings save as equal', () => {
@@ -193,3 +196,11 @@ describe('browser extension install', () => {
   })
 })
 
+describe('settings header logo', () => {
+  it('inlines an icon sized for its 36px slot, not the README artwork', () => {
+    const png = Buffer.from(REFERENCE_ANYTHING_LOGO.replace('data:image/png;base64,', ''), 'base64')
+    expect(png.subarray(1, 4).toString()).toBe('PNG')
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([128, 128])
+    expect(REFERENCE_ANYTHING_LOGO.length).toBeLessThan(32_000)
+  })
+})

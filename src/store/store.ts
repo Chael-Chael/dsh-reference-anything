@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { ReferenceAnythingError } from '../errors.ts'
 import { compareMatches, scoreTitle, snippet, type TitleMatch } from '../search.ts'
@@ -8,6 +9,7 @@ import type {
   StoredAttachment, StoredTurn, SyncStateRecord, TurnChunkRecord,
 } from './spec.ts'
 import type { referenceAnythingDomainSpec } from './spec.ts'
+import { defaultSettingsRecord, settingsRecordSchema } from '../wire.ts'
 
 export const TURNS_PER_CHUNK = 50
 
@@ -20,6 +22,10 @@ export const CONTENT_MIN_QUERY = 2
 export const CONTENT_SCAN_LIMIT = 300
 /** Characters of one conversation a body scan reads before giving up on it. */
 export const CONTENT_SCAN_CHARS = 200_000
+/** Longest stretch an interactive body scan holds the Host event loop. */
+export const CONTENT_SLICE_MS = 8
+
+export interface ListOptions { readonly contentBelow?: number }
 /** Stable final tie-breaker for equally relevant, equally recent conversations. */
 const PROVIDER_ORDER: Readonly<Record<ChatProvider, number>> = {
   chatgpt: 0, claude: 1, gemini: 2, deepseek: 3, grok: 4, kimi: 5, qwen: 6, qianwen: 7, doubao: 8,
@@ -92,6 +98,25 @@ export interface ConversationMatch {
   readonly snippet?: string
 }
 
+/**
+ * Settings that may be left out while they equal the default. The rest is always
+ * written: older versions require it or default it differently, or a changed
+ * default would switch a platform on or delete chats.
+ */
+const OMITTED_WHEN_DEFAULT = ['enabledAgents', 'cloudDriveDownloadDirectory', 'autoSync', 'syncOnStartup', 'autoSyncMinutes', 'includeThinking', 'inputRenderMode'] as const
+
+const AGENTS_NEWER_THAN_0_5_2: ReadonlySet<string> = new Set(['codebuddy', 'codearts', 'opencowork', 'cherrystudio', 'jcode'])
+
+function storedSettings(settings: SettingsRecord): SettingsRecord {
+  const stored: Partial<SettingsRecord> = { ...settings }
+  const defaults = defaultSettingsRecord()
+  for (const key of OMITTED_WHEN_DEFAULT) if (isDeepStrictEqual(stored[key], defaults[key])) delete stored[key]
+  // The local-agent source owns this list now; the copy here serves 0.5.2, which
+  // would reject the whole store over an Agent it does not know.
+  if (stored.enabledAgents) stored.enabledAgents = stored.enabledAgents.filter(agent => !AGENTS_NEWER_THAN_0_5_2.has(agent))
+  return stored as SettingsRecord
+}
+
 type RefDomain = Domain<typeof referenceAnythingDomainSpec>
 
 export class ConversationStore {
@@ -114,14 +139,20 @@ export class ConversationStore {
     this.observedAccountScopes.set(provider, accountScope)
   }
 
-  get settings(): SettingsRecord { return this.domain.global.get() }
-  setSettings(settings: SettingsRecord): Promise<void> { return this.domain.global.set(settings) }
+  private settingsCache?: { stored: unknown; settings: SettingsRecord }
+  /** Complete settings; values the stored record leaves out are the current defaults. */
+  get settings(): SettingsRecord {
+    const stored = this.domain.global.get()
+    if (this.settingsCache?.stored !== stored) this.settingsCache = { stored, settings: settingsRecordSchema.parse(stored) }
+    return this.settingsCache!.settings
+  }
+  setSettings(settings: SettingsRecord): Promise<void> { return this.domain.global.set(storedSettings(settings)) }
 
   /** Remove every persisted transcript while retaining the title directory. */
   async clearMirrorContent(): Promise<void> {
-    for (const [key] of this.attachments.entries()) await retryWindowsReplace(() => this.attachments.delete(key))
-    for (const [key] of this.chunks.entries()) await retryWindowsReplace(() => this.chunks.delete(key))
-    for (const [key] of this.revisions.entries()) await retryWindowsReplace(() => this.revisions.delete(key))
+    await deleteKeys(this.attachments, [...this.attachments.keys()])
+    await deleteKeys(this.chunks, [...this.chunks.keys()])
+    await deleteKeys(this.revisions, [...this.revisions.keys()])
     for (const [key, row] of this.conversations.entries()) {
       if (row.currentRevision === undefined) continue
       const { currentRevision: _revision, ...metadata } = row
@@ -154,41 +185,85 @@ export class ConversationStore {
    * @param query - user query, provider prefix already stripped.
    * @param provider - restrict to one provider.
    * @param limit - maximum results.
+   * @param options.contentBelow - scan bodies only while fewer than this many
+   *   titles matched; defaults to `limit`. The `@` menu passes its visible row
+   *   count so a query with a screenful of title hits skips the body scan.
    * @returns matches, best first, capped at `limit`.
    */
-  list(query: string, provider: ChatProvider | undefined, limit: number): ConversationMatch[] {
-    const needle = query.trim()
-    const activeScopes = this.activeAccountScopes()
-    const candidates = [...this.conversations.entries()]
-      .filter(([, row]) => !row.remoteMissing && (!provider || row.provider === provider)
-        && (!activeScopes.has(row.provider) || activeScopes.get(row.provider) === row.accountScope))
-      .sort(compareConversationRows)
-    if (needle === '') {
-      return candidates.slice(0, limit).map(([key, row]) => ({ key, row, via: 'recent' as const }))
-    }
-
-    const titled: Array<{ key: string; row: ConversationRecord; match: TitleMatch }> = []
-    const unmatched: Array<[string, ConversationRecord]> = []
-    for (const [key, row] of candidates) {
-      const match = scoreTitle(row.title, needle)
-      if (match) titled.push({ key, row, match })
-      else unmatched.push([key, row])
-    }
-    titled.sort((a, b) => compareMatches(a.match, b.match)
-      || compareConversationRows([a.key, a.row], [b.key, b.row]))
-
-    const results: ConversationMatch[] = titled.slice(0, limit)
-      .map(({ key, row }) => ({ key, row, via: 'title' as const }))
-    if (results.length >= limit || needle.length < CONTENT_MIN_QUERY) return results
-
-    const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu')
-    for (const [key, row] of unmatched.slice(0, CONTENT_SCAN_LIMIT)) {
+  list(query: string, provider: ChatProvider | undefined, limit: number, options: ListOptions = {}): ConversationMatch[] {
+    const plan = this.titlePass(query, provider, limit, options)
+    if (plan.content === undefined) return plan.results
+    const { results, content: { pattern, rows } } = plan
+    for (const [key, row] of rows) {
       const hit = this.findInBody(key, row, pattern)
       if (!hit) continue
       results.push({ key, row, via: 'content', snippet: hit })
       if (results.length >= limit) break
     }
     return results
+  }
+
+  /**
+   * {@link list} for an interactive surface: the body scan yields to the
+   * event loop every `sliceMs` and stops when `signal` aborts, so one slow
+   * query never stalls the Host's other requests (a superseded keystroke
+   * stops scanning instead of finishing work nobody will see).
+   */
+  async listYielding(
+    query: string, provider: ChatProvider | undefined, limit: number,
+    options: ListOptions & { signal?: AbortSignal; sliceMs?: number } = {},
+  ): Promise<ConversationMatch[]> {
+    options.signal?.throwIfAborted()
+    const plan = this.titlePass(query, provider, limit, options)
+    if (plan.content === undefined) return plan.results
+    const { results, content: { pattern, rows } } = plan
+    const sliceMs = options.sliceMs ?? CONTENT_SLICE_MS
+    let sliceStart = performance.now()
+    for (const [key, row] of rows) {
+      if (performance.now() - sliceStart >= sliceMs) {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        options.signal?.throwIfAborted()
+        sliceStart = performance.now()
+      }
+      const hit = this.findInBody(key, row, pattern)
+      if (!hit) continue
+      results.push({ key, row, via: 'content', snippet: hit })
+      if (results.length >= limit) break
+    }
+    return results
+  }
+
+  /** Recent and title passes; `content` is set when a body scan is still due. */
+  private titlePass(query: string, provider: ChatProvider | undefined, limit: number, options: ListOptions): {
+    results: ConversationMatch[]
+    content?: { pattern: RegExp; rows: Array<[string, ConversationRecord]> }
+  } {
+    const needle = query.trim()
+    const activeScopes = this.activeAccountScopes()
+    const candidates = [...this.conversations.entries()]
+      .filter(([, row]) => !row.remoteMissing && (!provider || row.provider === provider)
+        && (!activeScopes.has(row.provider) || activeScopes.get(row.provider) === row.accountScope))
+      .map(([key, row]): RankedRow => ({ key, row, at: recency(row) }))
+      .sort(compareConversationRows)
+    if (needle === '') {
+      return { results: candidates.slice(0, limit).map(({ key, row }) => ({ key, row, via: 'recent' as const })) }
+    }
+
+    const titled: Array<RankedRow & { match: TitleMatch }> = []
+    const unmatched: Array<[string, ConversationRecord]> = []
+    for (const candidate of candidates) {
+      const match = scoreTitle(candidate.row.title, needle)
+      if (match) titled.push({ ...candidate, match })
+      else unmatched.push([candidate.key, candidate.row])
+    }
+    titled.sort((a, b) => compareMatches(a.match, b.match) || compareConversationRows(a, b))
+
+    const results: ConversationMatch[] = titled.slice(0, limit)
+      .map(({ key, row }) => ({ key, row, via: 'title' as const }))
+    const contentBelow = Math.min(limit, options.contentBelow ?? limit)
+    if (results.length >= contentBelow || needle.length < CONTENT_MIN_QUERY) return { results }
+    const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu')
+    return { results, content: { pattern, rows: unmatched.slice(0, CONTENT_SCAN_LIMIT) } }
   }
 
   stats(providers: readonly ChatProvider[]): ProviderStats[] {
@@ -248,8 +323,9 @@ export class ConversationStore {
     const filtered = [...this.conversations.entries()]
       .filter(([, row]) => !provider || row.provider === provider)
       .filter(([, row]) => needle === '' || row.title.toLocaleLowerCase().includes(needle))
-      .sort((a, b) => recency(b[1]) - recency(a[1]))
-    return { items: filtered.slice(offset, offset + limit), total: filtered.length }
+      .map(entry => ({ entry, at: recency(entry[1]) }))
+      .sort((a, b) => b.at - a.at)
+    return { items: filtered.slice(offset, offset + limit).map(({ entry }) => entry), total: filtered.length }
   }
 
   /**
@@ -275,6 +351,26 @@ export class ConversationStore {
     return true
   }
 
+  /**
+   * {@link remove} for many conversations. Every write rewrites the whole domain, so a
+   * host that can delete in batches gets four writes instead of one per record.
+   */
+  private async removeMany(keys: readonly string[]): Promise<number> {
+    if (!canDeleteMany(this.conversations)) {
+      for (const key of keys) await this.remove(key)
+      return keys.length
+    }
+    const doomed = new Set(keys)
+    const revisions = [...this.revisions.entries()].filter(([, row]) => doomed.has(row.conversationKey))
+    const attachments = [...this.attachments.entries()].filter(([, row]) => doomed.has(row.conversationKey)).map(([key]) => key)
+    // Conversations go first: if the rest is interrupted, collectExpired finishes it at the next start.
+    await deleteKeys(this.conversations, keys)
+    await deleteKeys(this.attachments, attachments)
+    await deleteKeys(this.chunks, revisions.flatMap(([, row]) => row.chunkKeys))
+    await deleteKeys(this.revisions, revisions.map(([key]) => key))
+    return keys.length
+  }
+
   /** Approximate payload bytes held by this domain; filesystem overhead is excluded. */
   storageStats(): StorageStats {
     const tables = [this.conversations, this.revisions, this.chunks, this.attachments, this.syncStates]
@@ -287,11 +383,18 @@ export class ConversationStore {
     return { bytes, conversations: this.conversations.size, remoteMissing, oldAccountConversations }
   }
 
-  /** Permanently remove every row a complete remote scan marked as absent. */
+  /** Whether a complete listing vouches for the `remoteMissing` marks of this account. */
+  marksTrusted(provider: ChatProvider, accountScope: string): boolean {
+    return Boolean(this.syncStates.get(`${provider}:${accountScope}`)?.marksVerifiedAt)
+  }
+
+  /**
+   * Permanently remove every row a complete remote scan marked as absent.
+   * Rows whose mark is not trusted stay, and are all that is still marked afterwards.
+   */
   async removeRemoteMissing(): Promise<number> {
-    const keys = [...this.conversations.entries()].filter(([, row]) => row.remoteMissing).map(([key]) => key)
-    for (const key of keys) await this.remove(key)
-    return keys.length
+    const keys = [...this.conversations.entries()].filter(([, row]) => row.remoteMissing && this.marksTrusted(row.provider, row.accountScope)).map(([key]) => key)
+    return this.removeMany(keys)
   }
 
   /** Permanently remove conversations and sync metadata owned by inactive accounts. */
@@ -300,7 +403,7 @@ export class ConversationStore {
     // this map could otherwise make the definition of "old" change mid-pass.
     const activeScopes = this.activeAccountScopes()
     const keys = this.oldAccountConversationKeys(activeScopes)
-    for (const key of keys) await this.remove(key)
+    await this.removeMany(keys)
     for (const [key, row] of this.syncStates.entries()) {
       const activeScope = activeScopes.get(row.provider)
       if (activeScope !== undefined && row.accountScope !== activeScope) await this.syncStates.delete(key)
@@ -310,7 +413,7 @@ export class ConversationStore {
 
   async removeProvider(provider: ChatProvider): Promise<number> {
     const keys = [...this.conversations.entries()].filter(([, row]) => row.provider === provider).map(([key]) => key)
-    for (const key of keys) await this.remove(key)
+    await this.removeMany(keys)
     for (const [key, row] of this.syncStates.entries()) if (row.provider === provider) await this.syncStates.delete(key)
     return keys.length
   }
@@ -318,8 +421,7 @@ export class ConversationStore {
   async removeOlderThan(days: number, now = Date.now()): Promise<number> {
     const cutoff = now - Math.max(1, Math.trunc(days)) * 24 * 60 * 60 * 1000
     const keys = [...this.conversations.entries()].filter(([, row]) => recency(row) < cutoff).map(([key]) => key)
-    for (const key of keys) await this.remove(key)
-    return keys.length
+    return this.removeMany(keys)
   }
 
   /**
@@ -502,10 +604,9 @@ export class ConversationStore {
   private async removeSupersededRevisions(conversationKey: string, keep: string): Promise<void> {
     for (const [key, row] of this.revisions.entries()) {
       if (row.conversationKey !== conversationKey || row.revision === keep) continue
-      for (const chunkKey of row.chunkKeys) await this.chunks.delete(chunkKey)
-      for (const [attachmentKey, attachment] of this.attachments.entries()) {
-        if (attachment.conversationKey === conversationKey && attachment.revision === row.revision) await this.attachments.delete(attachmentKey)
-      }
+      await deleteKeys(this.chunks, row.chunkKeys)
+      await deleteKeys(this.attachments, [...this.attachments.entries()]
+        .filter(([, attachment]) => attachment.conversationKey === conversationKey && attachment.revision === row.revision).map(([attachmentKey]) => attachmentKey))
       await this.revisions.delete(key)
     }
   }
@@ -559,6 +660,14 @@ export class ConversationStore {
     }
   }
 
+  /** A listing names these chats, so whatever marked them missing was wrong or is outdated. */
+  async clearRemoteMissing(provider: ChatProvider, accountScope: string, seen: ReadonlySet<string>): Promise<void> {
+    for (const [key, row] of this.conversations.entries()) {
+      if (row.provider !== provider || row.accountScope !== accountScope || !seen.has(row.externalId) || !row.remoteMissing) continue
+      await this.conversations.put(key, { ...row, remoteMissing: false })
+    }
+  }
+
   async collectExpired(now = Date.now()): Promise<void> {
     const expired: Array<[string, RevisionRecord]> = []
     for (const [key, revision] of this.revisions.entries()) {
@@ -577,6 +686,13 @@ export class ConversationStore {
       if (bucket) bucket.push(key)
       else byRevision.set(group, [key])
     }
+    if (canDeleteMany(this.revisions)) {
+      // Revisions last: whatever is interrupted still has the row that names its leftovers.
+      await deleteKeys(this.chunks, expired.flatMap(([, revision]) => revision.chunkKeys))
+      await deleteKeys(this.attachments, expired.flatMap(([, revision]) => byRevision.get(`${revision.conversationKey}\u0000${revision.revision}`) ?? []))
+      await deleteKeys(this.revisions, expired.map(([key]) => key))
+      return
+    }
     for (const [key, revision] of expired) {
       for (const chunkKey of revision.chunkKeys) await this.chunks.delete(chunkKey)
       for (const attachmentKey of byRevision.get(`${revision.conversationKey}\u0000${revision.revision}`) ?? []) {
@@ -585,6 +701,18 @@ export class ConversationStore {
       await this.revisions.delete(key)
     }
   }
+}
+
+/** `KvTable.deleteMany` exists from dsh-storage-domain 0.3; older hosts delete one record per write. */
+type BatchTable = { deleteMany(keys: readonly string[]): Promise<number> }
+function canDeleteMany(table: object): table is BatchTable {
+  return typeof (table as Partial<BatchTable>).deleteMany === 'function'
+}
+
+async function deleteKeys<V>(table: KvTable<string, V>, keys: readonly string[]): Promise<void> {
+  if (keys.length === 0) return
+  if (canDeleteMany(table)) { await retryWindowsReplace(() => table.deleteMany(keys)); return }
+  for (const key of keys) await retryWindowsReplace(() => table.delete(key))
 }
 
 /** Antivirus/indexers may briefly hold the JSON target across its atomic rename on Windows. */
@@ -611,13 +739,14 @@ function recency(row: ConversationRecord): number {
   return parseTimestamp(row.updatedAt) ?? parseTimestamp(row.syncedAt) ?? 0
 }
 
+/** A row with its {@link recency}, parsed once instead of on every comparison. */
+interface RankedRow { readonly key: string; readonly row: ConversationRecord; readonly at: number }
+
 /** Recency first, then the canonical provider order, then identity for determinism. */
-function compareConversationRows(
-  a: [string, ConversationRecord], b: [string, ConversationRecord],
-): number {
-  return recency(b[1]) - recency(a[1])
-    || PROVIDER_ORDER[a[1].provider] - PROVIDER_ORDER[b[1].provider]
-    || a[0].localeCompare(b[0])
+function compareConversationRows(a: RankedRow, b: RankedRow): number {
+  return b.at - a.at
+    || PROVIDER_ORDER[a.row.provider] - PROVIDER_ORDER[b.row.provider]
+    || a.key.localeCompare(b.key)
 }
 
 function parseAttachments(raw: string): StoredAttachment[] {

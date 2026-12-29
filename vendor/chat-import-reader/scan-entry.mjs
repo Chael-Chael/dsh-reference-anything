@@ -55,12 +55,13 @@ const host = {
 }
 const context = { fs: { resolve: async path => expand(path), stat: host.stat } }
 
-export async function scanConversations(input) {
+// `bm` is an optional probe cache ({ get, remember }) keyed by file fingerprint; the worker keeps one in memory.
+export async function scanConversations(input, bm = null) {
   if (!sourceOf(input.format)) throw new Error('Unsupported conversation format: ' + input.format)
   const root = input.path || defaultRoots()[input.format]
   const targets = Array.isArray(root) ? root : root ? [root] : []
   const sessions = [], warnings = []
   const run = createRunHost(host)
-  for (const target of targets) sessions.push(...await scanFormat(run, input.format, expand(target), null, null, warnings))
+  for (const target of targets) sessions.push(...await scanFormat(run, input.format, expand(target), bm, null, warnings))
   return { sessions: sessions.map(({ importStatus, ...entry }) => entry), warnings }
 }

@@ -7,6 +7,7 @@ import { REMOTE_SERVICE_KEYS } from '../../contract.ts'
 import { validateDownloadDirectory } from '../../download-directory.ts'
 import type {} from '../../openlist/index.ts'
 import type {} from './index.ts'
+import { timeHostQuery } from '../../query-timing.ts'
 
 export class CloudDriveRemote extends TypertRemoteService {
   constructor(ctx: Context) { super(ctx, REMOTE_SERVICE_KEYS.drive) }
@@ -23,7 +24,7 @@ export class CloudDriveRemote extends TypertRemoteService {
   async driveSearch(input: { query: string; limit: number }, signal: AbortSignal) {
     const drives = this.ctx.get('referenceCloudDrive')
     if (drives === undefined) return []
-    const rows = await drives.pickerList(input.query, input.limit, signal)
+    const rows = await timeHostQuery('drives', input.query, () => drives.pickerList(input.query, input.limit, signal))
     return rows.map(row => ({
       id: row.ref.id,
       label: row.label,

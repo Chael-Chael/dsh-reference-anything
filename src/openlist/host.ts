@@ -287,11 +287,13 @@ export async function writeOpenListCredentials(credentials: OpenListCredentials,
   signal?.throwIfAborted()
   const temporary = join(directory, `.credentials-${process.pid}-${randomBytes(8).toString('hex')}.tmp`)
   await write(temporary, JSON.stringify({ endpoint, token: credentials.token, ...(credentials.mode === undefined ? {} : { mode: credentials.mode }), ...(credentials.password === undefined ? {} : { password: credentials.password }), ...(credentials.version === undefined ? {} : { version: credentials.version }) }), { encoding: 'utf8', mode: 0o600 })
-  await securePath(temporary, false, mode, seams)
-  signal?.throwIfAborted()
-  try { await (seams.rename ?? rename)(temporary, path) } catch {
+  try {
+    await securePath(temporary, false, mode, seams)
+    signal?.throwIfAborted()
+    await (seams.rename ?? rename)(temporary, path).catch(() => { throw new ReferenceAnythingError('Could not persist OpenList credentials', 'REFERENCE_READ_FAILED') })
+  } catch (error) {
     await (seams.unlink ?? unlink)(temporary).catch(() => undefined)
-    throw new ReferenceAnythingError('Could not persist OpenList credentials', 'REFERENCE_READ_FAILED')
+    throw error
   }
 }
 
@@ -510,9 +512,14 @@ export async function writeManagedOpenListConfig(dataDirectory: string, port: nu
   await securePath(dataDirectory, true, seams.chmod ?? chmod, seams)
   const temporary = join(dataDirectory, `.config-${process.pid}-${randomBytes(8).toString('hex')}.tmp`)
   await (seams.writeFile ?? writeFile)(temporary, JSON.stringify(config), { encoding: 'utf8', mode: 0o600 })
-  await securePath(temporary, false, seams.chmod ?? chmod, seams)
-  signal?.throwIfAborted()
-  try { await (seams.rename ?? rename)(temporary, configPath) } catch { throw new ReferenceAnythingError('Could not replace OpenList config', 'REFERENCE_READ_FAILED') }
+  try {
+    await securePath(temporary, false, seams.chmod ?? chmod, seams)
+    signal?.throwIfAborted()
+    await (seams.rename ?? rename)(temporary, configPath).catch(() => { throw new ReferenceAnythingError('Could not replace OpenList config', 'REFERENCE_READ_FAILED') })
+  } catch (error) {
+    await (seams.unlink ?? unlink)(temporary).catch(() => undefined)
+    throw error
+  }
 }
 
 function object(value: unknown): Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {} }

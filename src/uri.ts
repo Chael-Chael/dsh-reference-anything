@@ -66,21 +66,14 @@ export interface ParsedReferenceText {
  */
 export function parseReferenceText(text: string): ParsedReferenceText {
   const references: ReferenceInput[] = []
-  const withLocators = text.replace(/<local-agent-reference>([\s\S]*?)<\/local-agent-reference>/gu, (_match, json: string) => {
+  const withLocators = replaceLocators(text, json => {
     const value = JSON.parse(json)
     const locator = validateLocalLocator(value)
-    references.push({ ref: { source: LOCAL_REFERENCE_SOURCE, id: localLocatorId(locator) }, label: typeof value.label === 'string' ? value.label : locator.sessionId })
-    return `@${typeof value.label === 'string' ? value.label : locator.sessionId}`
+    const label = typeof value.label === 'string' ? value.label : locator.sessionId
+    references.push({ ref: { source: LOCAL_REFERENCE_SOURCE, id: localLocatorId(locator) }, label })
+    return `@${label}`
   })
-  const pattern = /@\[((?:\\.|[^\\\]])*)\]\(((?:dsh-ref:|dsh-local:)[^\s)]*)\)|((?:dsh-ref:[A-Za-z0-9_-]+|dsh-local:\?[^\s<>]+))/gu
-  const rendered = withLocators.replace(pattern, (
-    _match: string,
-    rawLabel: string | undefined,
-    markdownUri: string | undefined,
-    bareUri: string | undefined,
-  ) => {
-    const uri = markdownUri ?? bareUri
-    if (uri === undefined) throw invalidUri(String(_match))
+  const rendered = replaceMentions(withLocators, (rawLabel, uri) => {
     const ref = decodeReferenceUri(uri)
     const label = rawLabel === undefined ? (usesLocalProtocol(ref) ? localLocatorFromId(ref.id).sessionId : ref.id) : unescapeLabel(rawLabel)
     references.push({ ref, label })
@@ -99,6 +92,45 @@ export function parseReferenceText(text: string): ParsedReferenceText {
  */
 export function mayContainReference(text: string): boolean {
   return text.includes(REFERENCE_SCHEME) || text.includes(LOCAL_REFERENCE_SCHEME) || (text.includes(LOCAL_REFERENCE_OPEN) && text.includes(LOCAL_REFERENCE_CLOSE))
+}
+
+/** Replace each `<local-agent-reference>` element; an opening tag without a closing one stays text. */
+function replaceLocators(text: string, render: (json: string) => string): string {
+  let out = '', from = 0
+  for (;;) {
+    const open = text.indexOf(LOCAL_REFERENCE_OPEN, from)
+    const close = open < 0 ? -1 : text.indexOf(LOCAL_REFERENCE_CLOSE, open + LOCAL_REFERENCE_OPEN.length)
+    if (close < 0) return out + text.slice(from)
+    out += text.slice(from, open) + render(text.slice(open + LOCAL_REFERENCE_OPEN.length, close))
+    from = close + LOCAL_REFERENCE_CLOSE.length
+  }
+}
+
+/**
+ * Replace `@[label](uri)` mentions and bare URIs in one linear pass.
+ *
+ * A single regular expression rescans the rest of the text from every
+ * unclosed `@[`, which froze the host for seconds on a long paste. Every `@[`
+ * inside a label that did not end in a mention would run into the same end,
+ * so none of them is tried again.
+ */
+function replaceMentions(text: string, render: (label: string | undefined, uri: string) => string): string {
+  const start = /@\[|dsh-ref:[A-Za-z0-9_-]+|dsh-local:\?[^\s<>]+/gu
+  const mention = /@\[((?:\\.|[^\\\]])*)(?:\]\(((?:dsh-ref:|dsh-local:)[^\s)]*)\))?/uy
+  let out = '', from = 0, failedUntil = 0
+  for (let found = start.exec(text); found; found = start.exec(text)) {
+    let label: string | undefined, uri = found[0], end = start.lastIndex
+    if (uri === '@[') {
+      if (found.index < failedUntil) continue
+      mention.lastIndex = found.index
+      const hit = mention.exec(text)!
+      if (hit[2] === undefined) { failedUntil = found.index + hit[0].length; continue }
+      label = hit[1]; uri = hit[2]; end = mention.lastIndex
+    }
+    out += text.slice(from, found.index) + render(label, uri)
+    from = start.lastIndex = end
+  }
+  return out + text.slice(from)
 }
 
 function escapeLabel(label: string): string {

@@ -64,6 +64,12 @@ const failures = (cause: unknown): ReferenceAnythingError => {
 // Bound simultaneous whole-source parses without retaining any completed result.
 let active = 0
 const waiters: Array<() => void> = []
+/** Decoded size of a base64 string; `=` padding carries no bytes. */
+function base64Bytes(data: string): number {
+  const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0
+  return Math.floor(data.length * 3 / 4) - padding
+}
+
 async function parseSlot<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted()
   if (active >= 2) await new Promise<void>((accept, reject) => {
@@ -117,7 +123,7 @@ export async function loadLocalReference(ctx: Context, _agent: Agent | undefined
       return { ...rest, messages: messages.map(({ images: ids, ...message }) => ({ ...message, attachments: ids })),
         attachments: images.map(image => {
           const mimeType = image.block?.attachment?.mediaType ?? image.block?.mediaType
-          const size = image.block?.attachment?.bytes ?? (image.block?.data ? Math.floor(image.block.data.length * 3 / 4) : undefined)
+          const size = image.block?.attachment?.bytes ?? (image.block?.data ? base64Bytes(image.block.data) : undefined)
           return { ...image, ...(mimeType ? { mimeType } : {}), ...(size !== undefined ? { size } : {}) }
         }) }
     }, signal)
