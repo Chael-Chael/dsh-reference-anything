@@ -15,6 +15,8 @@ export interface ChatImportCompatibility {
   canUpgrade: boolean
   error?: string
 }
+type InstallResult = Awaited<ReturnType<Context['pluginManager']['installBundle']>>
+interface UpdatingManager { updateBundle?(name: string, version: string): Promise<{ result: InstallResult }> }
 interface Installation { pending?: Promise<void>; restart?: boolean; error?: string }
 const installations = new WeakMap<Context, Installation>()
 function installation(ctx: Context): Installation {
@@ -80,8 +82,11 @@ export function ensureChatImport(ctx: Context, upgrade = false, signal?: AbortSi
     // Recheck after the network lookup in case the user installed or disabled it meanwhile.
     const latest = await provider(ctx)
     if (latest.disabled || (!upgrade && latest.present)) return
-    const result = await manager.installBundle(target.spec, { enabled: true })
-    if (result.application !== 'applied' && result.application !== 'restart-required') throw new Error(result.error?.diagnostic || `Chat Import installation ${result.application}`)
+    let result = await manager.installBundle(target.spec, { enabled: true })
+    // With HMR, DSH 0.3 and newer refuse to install over an existing version and replace it through updateBundle instead.
+    const { updateBundle } = manager as UpdatingManager
+    if ((result.error?.code as string | undefined) === 'already-installed' && updateBundle) result = (await updateBundle.call(manager, PACKAGE, target.version)).result
+    if (result.application !== 'applied' && result.application !== 'restart-required') throw new Error(result.error?.diagnostic || `Chat Import installation ${result.application}${result.error?.code ? ` (${result.error.code})` : ''}`)
     operation.restart = result.application === 'restart-required'
   })().then(() => { operation.error = undefined }).catch(error => {
     operation.error = error instanceof Error ? error.message : String(error)

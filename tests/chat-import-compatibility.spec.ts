@@ -89,3 +89,12 @@ it('offers an explicit upgrade for an API-ready 0.26.1 provider so omp can be im
   await upgradeChatImport(ctx)
   expect(installBundle).toHaveBeenCalledWith('dsh-chat-import@0.27.3', { enabled: true })
 })
+it('updates in place when DSH refuses to install over an existing version (0.3 and newer with HMR)', async () => {
+  const updateBundle = vi.fn(async () => ({ result: { application: 'applied' } }))
+  Object.assign(ctx.get('pluginManager') as object, { updateBundle })
+  installBundle.mockResolvedValue({ application: 'failed', error: { code: 'already-installed' } })
+  await upgradeChatImport(ctx)
+  expect(updateBundle).toHaveBeenCalledWith('dsh-chat-import', '0.27.3')
+  updateBundle.mockResolvedValue({ result: { application: 'failed', error: { code: 'incompatible-version' } } } as never)
+  await expect(upgradeChatImport(ctx)).rejects.toThrow('incompatible-version')
+})
