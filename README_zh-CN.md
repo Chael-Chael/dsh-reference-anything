@@ -81,7 +81,7 @@
 
 ![在设置页直接调整 @ 菜单：拖动排序、拿掉和加回分组、改每组条数；使用示例内容](./docs/release/0.6.0/demos/settings-menu.gif)
 
-设置页现在就是你的 `@` 菜单：拖动排序、点 × 拿掉、输入每组显示几条，改完立刻看到效果。首次安装有三步引导；写草稿时，输入框上方会推荐相关的历史对话。DeepSeek、Kimi 可以保存登录凭据后在后台读取，并新增 Qwen、千问、豆包网页对话。导入需要 Chat Import 0.27.3 或更新兼容版本。[发布说明与升级须知](./docs/release/0.6.0/README.md)。
+设置页现在就是你的 `@` 菜单：拖动排序、点 × 拿掉、输入每组显示几条，改完立刻看到效果。首次安装有三步引导。DeepSeek、Kimi 可以保存登录凭据后在后台读取，并新增 Qwen、千问、豆包网页对话。导入需要 Chat Import 0.27.3 或更新兼容版本。[发布说明与升级须知](./docs/release/0.6.0/README.md)。
 
 ### v0.5.2
 
@@ -195,8 +195,10 @@ dsh plugin --profile web add dshmarket
 ### Web 命令行
 
 ```powershell
-dsh plugin --profile web add dsh-reference-anything
+dsh plugin --profile web add --allow-build=@jackwener/opencli dsh-reference-anything
 ```
+
+`--allow-build` 允许随插件安装的 OpenCLI 运行安装脚本。不加的话，pnpm 11 会中止安装，插件也不会启用。
 
 安装入口提供的版本以对应渠道为准；本文描述 v0.6.0 功能。
 

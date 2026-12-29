@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { SHOW_DELAY_MS, SuggestionBar } from '../src/client/suggestion-bar.tsx'
+import { HiddenSuggestionBar, SHOW_DELAY_MS, SUGGESTIONS_VISIBLE, SuggestionBar } from '../src/client/suggestion-bar.tsx'
 import type { DraftSnapshot, DraftStore } from '../src/client/draft-tracking.ts'
 import type { RankedSuggestion } from '../src/client/suggest.ts'
 
@@ -41,6 +41,11 @@ function mount(answers: Record<string, readonly RankedSuggestion[]>, prefetch = 
   return { draft, suggest, prefetch, host }
 }
 
+it('is hidden for now', () => {
+  expect(SUGGESTIONS_VISIBLE).toBe(false)
+  expect(HiddenSuggestionBar({} as never)).toBeNull()
+})
+
 describe('suggestion bar timing', () => {
   it('prefetches candidates when it mounts', () => {
     const { prefetch } = mount({})
@@ -65,6 +70,17 @@ describe('suggestion bar timing', () => {
     expect(shown(host)).toEqual(['a'])
     await act(async () => { await vi.advanceTimersByTimeAsync(SHOW_DELAY_MS) })
     expect(shown(host)).toEqual(['a', 'c'])
+  })
+
+  it('removes a leaving pill even when another one arrives during its exit', async () => {
+    const { draft, host } = mount({ 'codex 换账号': [pill('a')], 'codex 导出流程': [pill('c')] })
+    await act(async () => { draft.type('codex 换账号') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(SHOW_DELAY_MS) })
+    await act(async () => { draft.type('codex 导出流程') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(SHOW_DELAY_MS) })
+    expect(shown(host)).toEqual(['c'])
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    expect(host.querySelectorAll('.ra-pill')).toHaveLength(1)
   })
 
   it('does not show a pill for a draft the user typed past within the pause', async () => {

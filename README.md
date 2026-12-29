@@ -83,7 +83,7 @@ DeepSeek, Kimi, Qwen, Qianwen and Doubao offer **Connect account**. It is option
 
 ![Adjust the @ menu right on the settings page: drag to reorder, remove and add groups, change the rows per group; sample content](./docs/release/0.6.0/demos/settings-menu.gif)
 
-The settings page is now your `@` menu: drag to reorder, click × to remove, type how many rows each group shows, and see the result at once. New installs get a three-step guide, and related past conversations are suggested above the input box while you write. DeepSeek and Kimi can keep a saved sign-in and be read in the background, and Qwen, Qianwen and Doubao web chats are new. Importing requires Chat Import 0.27.3 or a compatible newer version. [Release notes and upgrade guide](./docs/release/0.6.0/README.md).
+The settings page is now your `@` menu: drag to reorder, click × to remove, type how many rows each group shows, and see the result at once. New installs get a three-step guide. DeepSeek and Kimi can keep a saved sign-in and be read in the background, and Qwen, Qianwen and Doubao web chats are new. Importing requires Chat Import 0.27.3 or a compatible newer version. [Release notes and upgrade guide](./docs/release/0.6.0/README.md).
 
 ### v0.5.2
 
@@ -198,8 +198,10 @@ dsh plugin --profile web add dshmarket
 ### Web CLI
 
 ```powershell
-dsh plugin --profile web add dsh-reference-anything
+dsh plugin --profile web add --allow-build=@jackwener/opencli dsh-reference-anything
 ```
+
+`--allow-build` lets the bundled OpenCLI run its install script. Without it, pnpm 11 stops the installation and the plugin is not enabled.
 
 The installed version depends on the selected channel; this README describes v0.6.0.
 

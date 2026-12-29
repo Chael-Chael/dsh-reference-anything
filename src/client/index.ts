@@ -31,7 +31,7 @@ import { pickDirectoryWithError } from './directory-picker.ts'
 import { registerNativeReferenceText } from './native-reference-text.tsx'
 import { draftStoreOf, restoreDraftTracking } from './draft-tracking.ts'
 import { MIN_DRAFT_CHARS, createCandidateRecall, rankSuggestions, type CandidateFetcher, type RankedSuggestion, type SuggestionCandidate } from './suggest.ts'
-import { SuggestionBar, type SuggestionBarProps } from './suggestion-bar.tsx'
+import { HiddenSuggestionBar, SUGGESTIONS_VISIBLE, SuggestionBar, type SuggestionBarProps } from './suggestion-bar.tsx'
 import { agentRowInsert, conversationRowInsert } from './source.ts'
 import { HOST_GROUPS, createReferenceGroupRegistry, hostSourceLoaded } from './source-registry.ts'
 import { createMenuQuery } from './menu-query.ts'
@@ -991,6 +991,7 @@ export function apply(ctx: ClientContext): void {
     return suggest
   }
   ctx.effect(() => restoreDraftTracking, 'reference-anything.client.draft-tracking')
+  // Registered even while the pills are hidden: this is what starts the draft tracking the first-run guide reads.
   ;(ctx.slots as unknown as { inject(name: string, register: () => unknown): void }).inject('conversation.input.dock', () => (ctx.slots as unknown as {
     register(config: { name: string; id: string; order: number; locale: string; inject: (sessionId: SessionId) => unknown }, component: typeof SuggestionBar): unknown
   }).register({
@@ -1009,7 +1010,7 @@ export function apply(ctx: ClientContext): void {
         },
       } satisfies Omit<SuggestionBarProps, 'insert'> & { insert: SuggestionBarProps['insert'] }
     },
-  }, SuggestionBar))
+  }, SUGGESTIONS_VISIBLE ? SuggestionBar : HiddenSuggestionBar))
 
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'reference-anything', order: 56, label: () => t('settings.title'), locale: REFERENCE_ANYTHING_NS,

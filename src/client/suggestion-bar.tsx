@@ -13,6 +13,10 @@ type T = TranslateNS<typeof REFERENCE_ANYTHING_NS>
  * mid-word; a pill that stops matching leaves at once.
  */
 export const SHOW_DELAY_MS = 120
+/** Hidden for now by the user's decision (2026-12-29); set to true to show the pills again. */
+export const SUGGESTIONS_VISIBLE: boolean = false
+/** Shows nothing and fetches nothing. */
+export const HiddenSuggestionBar: typeof SuggestionBar = () => null
 /** How long a leaving pill plays its exit before it is removed. */
 const EXIT_MS = 180
 
@@ -136,9 +140,13 @@ function usePresence(items: readonly RankedSuggestion[]): { item: RankedSuggesti
     const gone = before.flatMap((item, index) => keys.has(item.key) ? [] : [{ item, index }])
     if (!gone.length) { setLeaving(current => current.filter(entry => !keys.has(entry.item.key))); return }
     setLeaving(current => [...current.filter(entry => !keys.has(entry.item.key) && !gone.some(g => g.item.key === entry.item.key)), ...gone])
-    const timer = setTimeout(() => setLeaving(current => current.filter(entry => !gone.includes(entry))), EXIT_MS)
-    return () => clearTimeout(timer)
   }, [items])
+  // Apart from the effect above: a new pill arriving during an exit must not cancel the removal.
+  useEffect(() => {
+    if (!leaving.length) return
+    const timer = setTimeout(() => setLeaving(current => current.filter(entry => !leaving.includes(entry))), EXIT_MS)
+    return () => clearTimeout(timer)
+  }, [leaving])
   const out = items.map(item => ({ item, leaving: false }))
   for (const { item, index } of leaving) if (!items.some(live => live.key === item.key)) out.splice(Math.min(index, out.length), 0, { item, leaving: true })
   return out

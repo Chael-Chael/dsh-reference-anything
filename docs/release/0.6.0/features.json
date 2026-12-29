@@ -11,14 +11,6 @@
     "alt": "在设置页直接调整 @ 菜单：拖动排序、拿掉和加回分组、改每组条数；使用示例内容"
   },
   {
-    "title": "写草稿时推荐相关历史",
-    "description": "输入框上方最多出现两条与草稿相关的历史对话。点一下就引用，点 **×** 不再推荐。",
-    "en": {
-      "title": "Related history while you write",
-      "description": "Up to two past conversations related to your draft appear above the input box. Click one to reference it, or **×** to stop suggesting it."
-    }
-  },
-  {
     "title": "网页对话更少依赖浏览器",
     "description": "DeepSeek 和 Kimi 点 **连接账号** 后可以在后台读取，凭据保存在系统密钥库。\n\n新增 **Qwen**、**千问** 和 **豆包**，需要先连接账号。",
     "en": {

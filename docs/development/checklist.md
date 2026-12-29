@@ -21,7 +21,7 @@
 
 6. [ ] **评估子插件作为独立 npm 子包发布**（2026-11-13 提出）：目标是各来源插件可单独更新。需核实：DSH 宿主能否独立安装/更新同一包族的多个插件、对核心 `references` 的版本依赖与兼容声明、设置迁移与自更新是否按插件分别处理、发版流程改为多包。注意：2026-11-10 曾选定单包方案（[来源插件化](tasks/plugin-split.md)），本项是重新评估，先出结论再决定是否进 0.6.0
 
-7. [~] **（0.6.0）主动引用：空状态引导 + 推荐 pill**（2026-11-14 提出并定进 0.6.0）→ [计划](../ideas/proactive-reference-hints.md)
+7. [-] **主动引用：空状态引导 + 推荐 pill**（2026-12-29 用户决定暂时隐藏，不进 0.6.0；代码保留，开关是 `src/client/suggestion-bar.tsx` 的 `SUGGESTIONS_VISIBLE`）（2026-11-14 提出并定进 0.6.0）→ [计划](../ideas/proactive-reference-hints.md)
    - [x] ~~空状态引导~~（2026-11-18 用户决定删除：文案只列产品名、分不清来源类别；`empty-hint.tsx`、`hint-usage.ts`、对应测试与 `hint.*` 文案已移除）。原记录：（2026-11-15，未提交）：`src/client/empty-hint.tsx`、`hint-usage.ts`，`tests/client-empty-hint.spec.tsx` 7 项；typecheck + 全量 vitest 通过（1236 passed）；build + `agent:sync -- all` 后在测试 Web（3081）**PASS**：提示接在原生 placeholder 后显示，点击插入 `@` 并打开菜单、提示隐藏，清空后恢复，375px 宽度下自动隐藏且无横向滚动。**NOT_RUN**：插入 3 次外部引用后提示退役（只有单测覆盖计数器）、Desktop 窗口验收
    - [~] 推荐 pill（2026-11-14～11-18 已实施，0f8b160 提交；状态与剩余工作见[计划第 7 节](../ideas/proactive-reference-hints.md#7-实施状态2026-11-29-汇总)）
      - [x] 草稿跟踪、推荐引擎、pill 条、按已加载来源过滤：`draft-tracking.ts`、`suggest.ts`、`suggestion-bar.tsx`，挂在 `conversation.input.dock`；`tests/client-suggest.spec.ts`

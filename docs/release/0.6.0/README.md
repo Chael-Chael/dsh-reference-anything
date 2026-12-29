@@ -1,6 +1,6 @@
 [中文](#cn-060) | [English](#en-060)
 
-本版本汇总了自 `v0.5.2` 以来的主要变更：重做设置页，增加新手引导和历史推荐，网页对话更少依赖浏览器。**从旧版升级请先看「升级须知」。**
+本版本汇总了自 `v0.5.2` 以来的主要变更：重做设置页，增加新手引导，网页对话更少依赖浏览器。**从旧版升级请先看「升级须知」。**
 
 <h3 id="cn-060">新增功能</h3>
 
@@ -9,7 +9,6 @@
 ![在设置页直接调整 @ 菜单：拖动排序、拿掉和加回分组、改每组条数；使用示例内容](demos/settings-menu.gif)
 
 - **三步新手引导。** 首次安装后选择来源、连接网页对话、试一次 `@`。可以随时跳过，也可以在设置页的「帮助」里重新打开。
-- **写草稿时推荐相关历史。** 输入框上方最多出现两条与草稿相关的历史对话，点一下就引用，点 × 不再推荐。只推荐已启用的来源。
 - **DeepSeek、Kimi 可以在后台读取。** 点「连接账号」后，登录凭据保存在系统密钥库，之后不需要一直开着浏览器。凭据过期后需要重新连接。
 - **新增网页对话来源：Qwen 国际版、千问国内版、豆包。** 需要先连接账号。Qwen 和千问目前读取普通历史，豆包读取最近一页；项目、归档和附件尚未完整支持。
 - **新增本地来源：CodeBuddy Code、CodeArts、openCoWork、Cherry Studio、jcode。** 内置来源增至 38 种。Cherry Studio 和 jcode 默认关闭。
@@ -42,14 +41,13 @@
 
 <h3 id="en-060">New Features</h3>
 
-This release includes the main changes since `v0.5.2`: a redesigned settings page, a first-run guide, suggestions from your history, and web chats that depend less on the browser. **If you are upgrading, read "Upgrade notes" first.**
+This release includes the main changes since `v0.5.2`: a redesigned settings page, a first-run guide, and web chats that depend less on the browser. **If you are upgrading, read "Upgrade notes" first.**
 
 - **The settings page is your `@` menu.** Drag groups to reorder them, click × to remove one, and click a name at the bottom to add it back. Type how many rows each group shows, or leave the box empty to show all. The sample menu on the page updates at once.
 
 ![Adjust the @ menu right on the settings page: drag to reorder, remove and add groups, change the rows per group; sample content](demos/settings-menu.gif)
 
 - **A three-step first-run guide.** After a new install, choose sources, connect web chats, and try `@` once. Skip it at any time, or reopen it from Help on the settings page.
-- **Related history while you write.** Up to two past conversations related to your draft appear above the input box. Click one to reference it, or × to stop suggesting it. Only enabled sources are suggested.
 - **DeepSeek and Kimi can be read in the background.** After you click Connect account, the sign-in is kept in the OS keyring and the browser no longer has to stay open. Reconnect when it expires.
 - **New web chat sources: Qwen (international), Qianwen (China) and Doubao.** Connect the account first. Qwen and Qianwen currently read ordinary history and Doubao reads the most recent page; projects, archives and attachments are not fully supported.
 - **New local sources: CodeBuddy Code, CodeArts, openCoWork, Cherry Studio and jcode,** bringing the bundled catalog to 38 formats. Cherry Studio and jcode are off by default.
