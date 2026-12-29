@@ -50,11 +50,13 @@
 
 ```sh
 # 网页端
-dsh plugin --profile web add dsh-reference-anything
+dsh plugin --profile web add --allow-build=@jackwener/opencli dsh-reference-anything
 
 # 桌面端：先启动过一次，再完全退出后执行
-dsh plugin --profile desktop add dsh-reference-anything
+dsh plugin --profile desktop add --allow-build=@jackwener/opencli dsh-reference-anything
 ```
+
+pnpm 11 默认拦截依赖的安装脚本，`--allow-build` 只放行读取网页对话所用的 OpenCLI。
 
 **DSH Market**：在[社区插件市场](https://dshmarket.com/zh/p/Chael-Chael/dsh-reference-anything/)中安装。
 

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { loadReleaseFeatures } from '../scripts/release-features.mjs'
 
 const roots = []
-const mediaBase = 'https://raw.githubusercontent.com/Chael-Chael/dsh-reference-anything/4fbaf7af069cd10658b6aadb019505127ecb420f/docs/release/'
+const mediaBase = 'https://raw.githubusercontent.com/Chael-Chael/dsh-reference-anything/137f2e074842dab9b088355ab6087d3f4b668e56/docs/release/'
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 function fixture(media = 'demo.gif') {
   const root = mkdtempSync(join(tmpdir(), 'release-features-')); roots.push(root)

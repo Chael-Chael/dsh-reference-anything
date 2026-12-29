@@ -230,3 +230,9 @@
 - **隐藏推荐条不能取消它的注册**：`conversation.input.dock` 的注册同时启动草稿跟踪，新手引导的“打开 @ 菜单”靠它知道草稿内容。2026-12-29 直接不注册时，引导把 `@` 插到了错误位置，由 `client-first-run.spec.tsx` 拦下。改为注册一个空组件。
 
 - **精简 README 不能顺手删展示区**：2026-12-29 重排 README 时把 11 个徽章删到 4 个、拿掉了开头的 demo.gif，被用户要求恢复；`docs/development/release-materials.md` 早已写明“保留开头展示区”。删除徽章、演示图前先问用户。安装步骤要对照当前 DSH 版本的官方源码核对，不沿用旧 README：网页端早已能在「插件」页安装，旧文仍只写命令行。
+
+- **宿主接口的模拟要按新版宿主的真实行为写**：0.5.2 起 DSH 0.3+ 的导入一直不能用，单测全绿。先是读 `ctx.root` 会抛错（cordis 4.2 改用 `Symbol.for('cordis.root')`），修好后又遇到 `installBundle` 对已安装插件返回 `already-installed`，升级要走 `updateBundle`。升级宿主后，在隔离环境里真实点一次“升级 → 导入”。证据：`tests/chat-import-compatibility.spec.ts`。
+
+- **`git merge` 的输出也不能接 `| tail -1`**：2026-12-29 主检出有未提交的 README，合并中止，只看到最后一行，随后用旧代码重建并误判修复无效。合并后核对 `git log -1`。
+
+- **模型余额不足也能验证引用**：发送后导出 Session Log，看注入的 `<references>` 是否有正文；模型回答仍记 BLOCKED。多个浏览器不能并行发送，它们共用同一个草稿会话。

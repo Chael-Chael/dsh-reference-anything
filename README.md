@@ -50,11 +50,13 @@ Requires DSH `0.2.0-rc.2` or later. When a new version comes out, update from th
 
 ```sh
 # Web
-dsh plugin --profile web add dsh-reference-anything
+dsh plugin --profile web add --allow-build=@jackwener/opencli dsh-reference-anything
 
 # Desktop: launch it once, then quit it fully before running this
-dsh plugin --profile desktop add dsh-reference-anything
+dsh plugin --profile desktop add --allow-build=@jackwener/opencli dsh-reference-anything
 ```
+
+pnpm 11 blocks install scripts unless you allow them; `--allow-build` permits only the one from OpenCLI, which web chats use.
 
 **DSH Market**: install from the [community plugin market](https://dshmarket.com/p/Chael-Chael/dsh-reference-anything/).
 

@@ -38,6 +38,15 @@ it('reports an old independently loaded plugin and upgrades only its owning prof
   await upgradeChatImport(ctx)
   expect(installBundle).toHaveBeenCalledWith('dsh-chat-import@0.27.3', { enabled: true })
 })
+it('works where cordis keeps the root context only under a symbol (DSH 0.3 and newer)', async () => {
+  const newer = new Proxy(ctx, { get(target, prop, receiver) {
+    if (prop === 'root') throw new Error('cannot get property "root" without inject')
+    return prop === Symbol.for('cordis.root') ? target : Reflect.get(target, prop, receiver)
+  } })
+  expect(await chatImportCompatibility(newer)).toMatchObject({ state: 'incompatible', canUpgrade: true })
+  await upgradeChatImport(newer)
+  expect(await chatImportCompatibility(newer)).toMatchObject({ state: 'restart-required' })
+})
 it('never enables a user-disabled bundle or upgrades a bundled-only provider', async () => {
   await writeFile(join(directory, 'package.json'), JSON.stringify({ dependencies: { 'dsh-chat-import': '0.25.2' }, dsh: { profile: { bundles: [] } } }))
   expect(await chatImportCompatibility(ctx)).toMatchObject({ state: 'disabled', canUpgrade: false })
@@ -79,4 +88,13 @@ it('offers an explicit upgrade for an API-ready 0.26.1 provider so omp can be im
   expect(await chatImportCompatibility(ctx)).toMatchObject({ state: 'incompatible', canUpgrade: true, missing: [] })
   await upgradeChatImport(ctx)
   expect(installBundle).toHaveBeenCalledWith('dsh-chat-import@0.27.3', { enabled: true })
+})
+it('updates in place when DSH refuses to install over an existing version (0.3 and newer with HMR)', async () => {
+  const updateBundle = vi.fn(async () => ({ result: { application: 'applied' } }))
+  Object.assign(ctx.get('pluginManager') as object, { updateBundle })
+  installBundle.mockResolvedValue({ application: 'failed', error: { code: 'already-installed' } })
+  await upgradeChatImport(ctx)
+  expect(updateBundle).toHaveBeenCalledWith('dsh-chat-import', '0.27.3')
+  updateBundle.mockResolvedValue({ result: { application: 'failed', error: { code: 'incompatible-version' } } } as never)
+  await expect(upgradeChatImport(ctx)).rejects.toThrow('incompatible-version')
 })

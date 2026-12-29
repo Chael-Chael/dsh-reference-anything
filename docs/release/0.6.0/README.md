@@ -24,6 +24,7 @@
 
 ### 问题修复
 
+- 修复 DSH 0.3 及更新版本上无法导入本地会话、也无法升级 Chat Import 的问题。
 - 网页对话列表没有读完整时，不再把没读到的对话当成已删除。
 - 连接网页账号不再重置 `@` 菜单和本地 Agent 的设置。
 - 修复部分使用数据库保存记录的本地 Agent 首次读取失败。
@@ -63,6 +64,7 @@ This release includes the main changes since `v0.5.2`: a redesigned settings pag
 
 ### Bug Fixes
 
+- Fix importing local conversations and upgrading Chat Import on DSH 0.3 and newer.
 - An incomplete web chat listing no longer marks the chats it missed as deleted.
 - Connecting a web account no longer resets the `@` menu and local Agent settings.
 - Fix the first read failing for some local Agents that store history in a database.
