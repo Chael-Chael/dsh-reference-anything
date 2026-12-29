@@ -987,7 +987,7 @@ function searchRow(overrides: Partial<SearchResult> = {}): SearchResult {
 describe('Chat Import installation', () => {
   type Status = { state: 'ready' | 'incompatible' | 'unavailable' | 'disabled' | 'installing' | 'restart-required'; version: string; missing: string[]; canUpgrade: boolean; error?: string }
   const absent: Status = { state: 'unavailable', version: '', missing: ['importPath'], canUpgrade: true }
-  const ready: Status = { state: 'ready', version: '0.26.6', missing: [], canUpgrade: false }
+  const ready: Status = { state: 'ready', version: '0.27.3', missing: [], canUpgrade: false }
   const agent: AgentCandidate = { id: localLocatorId({ source: 'codex', path: 'C:/history/one.jsonl', sessionId: 'one' }), kind: 'codex', label: 'Fix login', provider: 'Codex' }
   const setup = (status: () => Promise<Status>, upgrade = vi.fn(async () => undefined), actions?: { showImport: boolean; showSummary: boolean; skipConfirmation: boolean }) => {
     const updateMenu = vi.fn((_update: PickerMenuUpdate) => true)

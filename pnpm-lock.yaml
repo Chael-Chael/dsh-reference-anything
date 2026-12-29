@@ -21,8 +21,8 @@ importers:
         specifier: ^3.18.1
         version: 3.18.1
       '@jackwener/opencli':
-        specifier: 2.0.3
-        version: 2.0.3
+        specifier: 2.1.0
+        version: 2.1.0
       '@napi-rs/keyring':
         specifier: 2.1.2
         version: 2.1.2
@@ -1241,8 +1241,8 @@ packages:
     resolution: {integrity: sha512-EriSTlt5OC9/7SXkRSCAhfSxxoSUgBm33OH+IkwbdpgoqsSsUg7y3uh+IICI/Qg4BBWr3U2i39RpmycbxMq4ew==}
     engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
 
-  '@jackwener/opencli@2.0.3':
-    resolution: {integrity: sha512-CkmardXwEYYh80sIMXNL0I8LtdLJNGMhSA+E9v2eFn16AhariIjtJjOsMZZuM7j/i5Kt60rIPKa/cHPFMmVxeA==}
+  '@jackwener/opencli@2.1.0':
+    resolution: {integrity: sha512-MybimqwKooFqjp+LPqbeuHvDPDQ2miF3OTIxf4LUoyoMFT5rXHvQtzVVzY9KNKEJBgvw66+dSYskDpY3DRj6JQ==}
     engines: {node: '>=20.18.1'}
     hasBin: true
 
@@ -2530,6 +2530,18 @@ packages:
       utf-8-validate:
         optional: true
 
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   xml-name-validator@5.0.0:
     resolution: {integrity: sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==}
     engines: {node: '>=18'}
@@ -2693,7 +2705,7 @@ snapshots:
       '@deepseek-ai/dsh-timeout': 0.2.0-rc.2(@deepseek-ai/cordis@4.0.1)
       '@deepseek-ai/dsh-typert-protocol': 0.2.0-rc.2(@deepseek-ai/cordis@4.0.1)
       '@deepseek-ai/schemastery': 3.18.4
-      ws: 8.21.3
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -3460,7 +3472,7 @@ snapshots:
 
   '@eslint-community/regexpp@4.12.2': {}
 
-  '@jackwener/opencli@2.0.3':
+  '@jackwener/opencli@2.1.0':
     dependencies:
       '@mozilla/readability': 0.6.0
       acorn: 8.19.0
@@ -3470,7 +3482,7 @@ snapshots:
       turndown: 7.2.4
       turndown-plugin-gfm: 1.0.2
       undici: 7.30.1
-      ws: 8.21.3
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -4969,6 +4981,8 @@ snapshots:
       stackback: 0.0.2
 
   ws@8.21.3: {}
+
+  ws@8.23.4: {}
 
   xml-name-validator@5.0.0: {}
 

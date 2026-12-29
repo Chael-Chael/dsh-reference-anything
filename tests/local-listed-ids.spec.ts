@@ -31,6 +31,7 @@ const database = (path: string, fill: (db: DatabaseSync) => void): Build => asyn
 }
 const claudeRows = (extra: object = {}) => jsonl({ type: 'user', sessionId: uuid, timestamp: at, message: { role: 'user', content: 'hello' }, ...extra }, { type: 'assistant', sessionId: uuid, timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'reply' }] } })
 const buddyRows = jsonl({ id: 'u1', type: 'message', role: 'user', sessionId: uuid, content: [{ type: 'input_text', text: 'hello' }] }, { id: 'a1', type: 'message', role: 'assistant', sessionId: uuid, content: [{ type: 'output_text', text: 'reply' }] })
+const jcodeSession = (extra: object) => JSON.stringify({ ...extra, title: null, short_name: 'ant', created_at: at, updated_at: at, working_dir: '/work', messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }, { role: 'assistant', timestamp: at, content: [{ type: 'text', text: 'reply' }] }] })
 const piRows = jsonl({ type: 'session', version: 3, id: uuid, timestamp: at, cwd: '/work' }, { type: 'message', id: 'u1', parentId: null, timestamp: at, message: { role: 'user', content: [{ type: 'text', text: 'hello' }] } }, { type: 'message', id: 'a1', parentId: 'u1', timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'reply' }] } })
 const opencodeDb = (path: string) => database(path, db => db.exec(`
   CREATE TABLE session (id TEXT, title TEXT, directory TEXT, time_created INTEGER, time_updated INTEGER, model TEXT, parent_id TEXT, time_archived INTEGER);
@@ -99,6 +100,10 @@ const shapes: ReadonlyArray<readonly [label: string, agent: LocalAgent, build: B
   ['CodeArts', 'codearts', files({ [`20260101-0a1b2c3d/${uuid}/meta.json`]: JSON.stringify({ session_id: uuid, title: 'Title', working_directory: '/work', created_at: at, updated_at: at }), [`20260101-0a1b2c3d/${uuid}/history.jsonl`]: jsonl({ id: 'u1', role: 'User', content: { SinglePart: { Text: { id: 'p1', text: 'hello' } } }, timestamp: at }, { id: 'a1', role: 'Assistant', content: { SinglePart: { Text: { id: 'p2', text: 'reply' } } }, timestamp: at }) })],
   ['openCoWork legacy tables', 'opencowork', database('data.db', openCoWork('legacy', [uuid]))],
   ['openCoWork next tables', 'opencowork', database('data/nextcowork.db', openCoWork('next', [uuid]))],
+  ['Cherry Studio', 'cherrystudio', file(`CherryStudio/Data/Agents/.claude/projects/work/${uuid}.jsonl`, claudeRows()), 'CherryStudio/Data/Agents/.claude/projects'],
+  ['Cherry Studio older folder', 'cherrystudio', file(`CherryStudio/.claude/projects/work/${uuid}.jsonl`, claudeRows()), 'CherryStudio/.claude/projects'],
+  ['jcode', 'jcode', file(`.jcode/sessions/session_ant_1_ab.json`, jcodeSession({ id: uuid })), '.jcode/sessions'],
+  ['jcode, no id inside', 'jcode', file(`.jcode/sessions/session_ant_1_ab.json`, jcodeSession({})), '.jcode/sessions'],
   // No id inside the file: the list falls back to the file or folder name. Codex, Continue and Copilot CLI do not list such files.
   ['OpenClaw, no id inside', 'openclaw', file(`agents/main/sessions/${uuid}.jsonl`, jsonl({ type: 'message', message: { role: 'user', content: 'hello' } }, { type: 'message', message: { role: 'assistant', content: 'reply' } }))],
   ['Grok Build, no id inside', 'grokbuild', files({ [`work/${uuid}/summary.json`]: JSON.stringify({ created_at: at }), [`work/${uuid}/chat_history.jsonl`]: jsonl({ type: 'user', content: 'hello' }, { type: 'assistant', content: 'reply' }) })],

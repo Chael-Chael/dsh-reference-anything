@@ -67,7 +67,7 @@ export const LOCAL_AGENT_ICON_MARKER = {
   'gemini-cli': '\uE120', pi: '\uE121', opencode: '\uE122', mimocode: '\uE123', zcode: '\uE124',
   // Not E125: that is PICKER_ICON_MARKER.goal, and the icon projection matches by codepoint.
   chatgpt: '\uE144', omp: '\uE140', 'copilot-vscode': '\uE141', 'copilot-cli': '\uE142', doubao: '\uE143',
-  codebuddy: '\uE145', codearts: '\uE146', opencowork: '\uE147',
+  codebuddy: '\uE145', codearts: '\uE146', opencowork: '\uE147', cherrystudio: '\uE148', jcode: '\uE149',
   reasonix: '\uE131', antigravity: '\uE132', kilocode: '\uE133', workbuddy: '\uE134',
   qwen: '\uE135', continue: '\uE136', cline: '\uE137', goose: '\uE138', dsh4: '\uE139',
   zed: '\uE13A', crush: '\uE13B', teleagent: '\uE13C', trae: '\uE13D', vibe: '\uE13E', dsh: '\uE13F',

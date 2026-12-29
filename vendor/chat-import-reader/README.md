@@ -1,7 +1,7 @@
 # Bundled conversation scanners and readers
 
 Derived from [dsh-chat-import](https://github.com/Nwflower/dsh-chat-import), npm
-0.26.7 (MIT). `upstream-sha256.json` records the exact version and source hashes.
+0.27.3 (MIT). `upstream-sha256.json` records the exact version and source hashes.
 Both generated bundles include fzstd (MIT); `LICENSE` and `LICENSE.fzstd` ship
 with the package. Upstream paths in comments are not runtime dependencies.
 
@@ -39,6 +39,9 @@ Doubao reads cached local IndexedDB bodies only. Its directory entries must be
 regular files, and child-file fingerprints invalidate revisions and availability
 checks when the database changes. Background availability checks leave databases
 larger than 8 MiB unknown instead of eagerly parsing them.
+
+The 0.27.3 snapshot adds jcode and Cherry Studio. Trae CN is left out: its database is encrypted,
+needs keys the user supplies, and upstream reads it by writing a decrypted copy of the chats to disk.
 
 ## Update from upstream
 

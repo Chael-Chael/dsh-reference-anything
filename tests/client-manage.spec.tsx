@@ -33,7 +33,7 @@ const healthyHealth: Health = {
   pluginVersion: '0.2.1', adapterCommandsReady: true, adapterCompatible: true,
 }
 
-const importReady: ChatImportCompatibility = { state: 'ready', version: '0.26.6', missing: [], canUpgrade: false }
+const importReady: ChatImportCompatibility = { state: 'ready', version: '0.27.3', missing: [], canUpgrade: false }
 
 let root: Root | undefined
 let host: HTMLElement | undefined

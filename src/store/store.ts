@@ -105,7 +105,7 @@ export interface ConversationMatch {
  */
 const OMITTED_WHEN_DEFAULT = ['enabledAgents', 'cloudDriveDownloadDirectory', 'autoSync', 'syncOnStartup', 'autoSyncMinutes', 'includeThinking', 'inputRenderMode'] as const
 
-const AGENTS_NEWER_THAN_0_5_2: ReadonlySet<string> = new Set(['codebuddy', 'codearts', 'opencowork'])
+const AGENTS_NEWER_THAN_0_5_2: ReadonlySet<string> = new Set(['codebuddy', 'codearts', 'opencowork', 'cherrystudio', 'jcode'])
 
 function storedSettings(settings: SettingsRecord): SettingsRecord {
   const stored: Partial<SettingsRecord> = { ...settings }

@@ -149,4 +149,6 @@
 - [x] 2026-12-29 设置页分成来源、外观、高级三页；图示卡片改用真实示例，保留时长平铺，来源下级设置加竖线（参考 dsh-claude-style 的设置页，未复制代码）。3080 实测弹窗、窄屏与深浅主题，见 tests/client-manage.spec.tsx。
 - [x] 2026-12-29 设置页改为“菜单就是设置”，取代三个分页：拖动排序、× 移除、标签加回、图标颜色和每组条数在菜单底栏，高级在下方展开。3080 实测拖动、移除、加回、详情页、窄屏与深浅主题，见 tests/client-manage.spec.tsx 与 .codex-tmp/shard1-3.log。
 - [x] 2026-12-29 每组条数可直接输入（1–50，留空为全部，`exactRows` 区分“输入 6”和“没改过”）；页脚收成一行，更新日志、教程、引导进「帮助」菜单。3080 实测输入 6、留空、改回 2 和帮助菜单；测试见 `tests/client-manage.spec.tsx`、`tests/onboarding.spec.ts`、`tests/client-source.spec.ts`。
+- [x] 2026-12-29 Chat Import 读取器同步到 0.27.3，新增 Cherry Studio、jcode（默认关闭）；OpenCLI 升到 2.1.0 → [任务](tasks/chat-import-0273-opencli-210.md)
+- [ ] OpenCLI 2.2.0：上游删除了 `plugin` 命令，先改造适配器安装方式再升级 → [任务](tasks/chat-import-0273-opencli-210.md#为什么不是-opencli-220)
 - [ ] 演示脚本 `scripts/feature-demos/`、`scripts/web-demos/record.mjs` 仍按旧设置页找 `.dsh_ref_picker_fields`、`.dsh_ref_picker_expand`，下次录制前要改。

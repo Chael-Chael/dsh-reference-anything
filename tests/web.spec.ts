@@ -57,7 +57,7 @@ describe('external conversation Remote availability', () => {
     try {
       await preferences.update({ ...preferences.get(), enabledAgents: [], agentDirectories: { trae: directory, vibe: join(directory, 'missing') } })
       const stats = await remote.agentStats(signal)
-      expect(stats).toHaveLength(36)
+      expect(stats).toHaveLength(38)
       expect(stats.find(row => row.agent === 'trae')).toMatchObject({ conversations: 0, detected: true })
     } finally { rmSync(directory, { recursive: true }) }
   })

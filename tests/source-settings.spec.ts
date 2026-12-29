@@ -6,7 +6,7 @@ import { SourceSettingsRegistry, sourceSettingsDomainSpec } from '../src/setting
 import { localAgentSettingsFromLegacy } from '../src/sources/local-agent/settings.ts'
 import { cloudDriveSettingsFromLegacy } from '../src/sources/cloud-drive/settings.ts'
 import { localPluginSettingsFromLegacy } from '../src/local-plugin-settings.ts'
-import { ALL_LOCAL_AGENTS } from '../src/wire.ts'
+import { DEFAULT_ENABLED_AGENTS } from '../src/wire.ts'
 
 /** The table half of a storage domain, which is all the registry uses. */
 function memoryDomain() {
@@ -85,7 +85,7 @@ describe('legacy settings mapping', () => {
       .toMatchObject({ enabledAgents: [], showImport: false })
     expect(localAgentSettingsFromLegacy({ enabledAgents: ['codex', 'not-an-agent'], agentDirectories: { codex: '/x' } }))
       .toMatchObject({ enabledAgents: ['codex'], agentDirectories: { codex: '/x' } })
-    expect(localAgentSettingsFromLegacy({})?.enabledAgents).toEqual([...ALL_LOCAL_AGENTS])
+    expect(localAgentSettingsFromLegacy({})?.enabledAgents).toEqual([...DEFAULT_ENABLED_AGENTS])
   })
 
   it('moves the drive download directory and mounts to the cloud-drive source', () => {

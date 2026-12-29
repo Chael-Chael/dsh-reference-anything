@@ -6,7 +6,7 @@ export type ChatProvider = z.infer<typeof providerSchema>
 export const ALL_PROVIDERS: readonly ChatProvider[] = providerSchema.options
 
 export const READABLE_LOCAL_AGENTS = ['claude-code', 'codex', 'cursor', 'qoder', 'reasonix', 'openclaw', 'kimi', 'grokbuild', 'hermes', 'gemini-cli', 'pi', 'opencode', 'mimocode', 'zcode'] as const
-export const IMPORT_ONLY_AGENTS = ['antigravity', 'kilocode', 'chatgpt', 'workbuddy', 'qwen', 'continue', 'cline', 'goose', 'dsh4', 'zed', 'crush', 'teleagent', 'trae', 'vibe', 'dsh', 'omp', 'copilot-vscode', 'copilot-cli', 'doubao', 'codebuddy', 'codearts', 'opencowork'] as const
+export const IMPORT_ONLY_AGENTS = ['antigravity', 'kilocode', 'chatgpt', 'workbuddy', 'qwen', 'continue', 'cline', 'goose', 'dsh4', 'zed', 'crush', 'teleagent', 'trae', 'vibe', 'dsh', 'omp', 'copilot-vscode', 'copilot-cli', 'doubao', 'codebuddy', 'codearts', 'opencowork', 'cherrystudio', 'jcode'] as const
 export const localAgentSchema = z.enum([...READABLE_LOCAL_AGENTS, ...IMPORT_ONLY_AGENTS])
 export type LocalAgent = z.infer<typeof localAgentSchema>
 export const ALL_LOCAL_AGENTS: readonly LocalAgent[] = localAgentSchema.options
@@ -22,7 +22,7 @@ export const DEFAULT_ENABLED_AGENTS: readonly LocalAgent[] = [
 ]
 export const LOCAL_AGENT_LABEL: Readonly<Record<LocalAgent, string>> = {
   'copilot-vscode': 'Copilot VS Code', 'copilot-cli': 'Copilot CLI', doubao: 'Doubao',
-  codebuddy: 'CodeBuddy Code', codearts: 'CodeArts', opencowork: 'openCoWork',
+  codebuddy: 'CodeBuddy Code', codearts: 'CodeArts', opencowork: 'openCoWork', cherrystudio: 'Cherry Studio', jcode: 'jcode',
   'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor', qoder: 'Qoder', reasonix: 'Reasonix',
   openclaw: 'OpenClaw', kimi: 'Kimi', grokbuild: 'Grok Build', hermes: 'Hermes', 'gemini-cli': 'Gemini CLI',
   pi: 'Pi', omp: 'oh-my-pi', opencode: 'opencode', mimocode: 'mimocode', zcode: 'zcode',

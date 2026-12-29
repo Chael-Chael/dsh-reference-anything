@@ -222,3 +222,5 @@
 - 主题插件会改 `corner-shape`，圆点必须同时写 `corner-shape:round`。
 
 - **设置新增字段后要重启 Host 再验收**：客户端会热更新，Host 仍用启动时的 schema，新字段会被静默丢弃，页面却提示“设置已保存”。2026-12-29 的 `exactRows` 就是这样：输入 6 显示 3，重启后正常。
+
+- **升级 OpenCLI 必须真实安装一次适配器**：2.2.0 删除了 `plugin` 命令，但单元测试用假可执行文件，照样全绿。用 `OPENCLI_CONFIG_DIR` 指向临时目录跑随包 OpenCLI，不碰用户的 `~/.opencli`。证据：`tests/opencli-adapter-install.spec.ts`。

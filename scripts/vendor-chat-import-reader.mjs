@@ -42,6 +42,13 @@ const result = await build({
         source = replace(source, "const { listTraeDatabases } = await import('../sources/trae.mjs')", '')
         source = "import { listTraeDatabases } from '../sources/trae.mjs'\n" + source
       }
+      // Trae CN needs user-supplied keys and writes a decrypted copy of the chats to disk, so the read-only bundle leaves it out.
+      if (file === 'lib/discovery/registry.mjs') source = replace(replace(source, 'traeSource, traeCnSource, hermesSource', 'traeSource, hermesSource'), 'traeSource, traeCnSource, doubaoSource', 'traeSource, doubaoSource')
+      if (file === 'lib/tools/import-sources.mjs') {
+        const kept = source.replace(/^    \{\r?\n      format: 'trae-cn',\r?\n[\s\S]*?^    \},\r?\n/m, '')
+        if (kept === source) throw new Error('Upstream patch no longer applies: trae-cn import source')
+        source = kept
+      }
       if (file === 'lib/discovery-host.mjs') source = replace(source, 'const DB_SUMMARY_READERS =', 'export const DB_SUMMARY_READERS =')
       if (file === 'lib/tools/import-sources.mjs') {
         // Remove mutation callbacks before bundling so their imports disappear.
