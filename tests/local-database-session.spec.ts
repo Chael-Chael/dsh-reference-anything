@@ -66,11 +66,14 @@ async function create(kind: string, sessions: number, broken = -1): Promise<stri
   const db = new DatabaseSync(path)
   try {
     db.exec(schema)
+    // One commit for all rows: a commit per row timed out on the slow disks of Windows CI.
+    db.exec('BEGIN')
     const add = db.prepare(session), body = message.map(sql => db.prepare(sql))
     for (let id = 0; id < sessions; id++) {
       add.run(sessionRow(session, `s${id}`, id === 1 ? 's0' : null))
       for (const [index, insert] of body.entries()) insert.run(index === body.length - 1 ? { $id: `s${id}`, $data: id === broken ? '{broken' : row(id) } : { $id: `s${id}` })
     }
+    db.exec('COMMIT')
   } finally { db.close() }
   return path
 }

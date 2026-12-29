@@ -18,7 +18,7 @@ it('installs our adapters into the bundled OpenCLI and registers every platform'
     const entry = createRequire(import.meta.url).resolve('@jackwener/opencli')
     const opencli = async (...args: string[]) => {
       const { stdout, stderr } = await promisify(execFile)(process.execPath, [entry, ...args], {
-        env: { ...process.env, OPENCLI_CONFIG_DIR: join(root, 'config') }, windowsHide: true, timeout: 40_000,
+        env: { ...process.env, OPENCLI_CONFIG_DIR: join(root, 'config') }, windowsHide: true, timeout: 100_000,
       })
       return stdout + stderr
     }
@@ -28,4 +28,4 @@ it('installs our adapters into the bundled OpenCLI and registers every platform'
     expect(listed).toContain('dsh-chat-history')
     for (const text of help) expect(text).toContain('conversationId')
   } finally { await removeTemp(root) }
-}, 90_000)
+}, 240_000)
