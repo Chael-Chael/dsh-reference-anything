@@ -18,8 +18,10 @@ export interface ChatImportCompatibility {
 interface Installation { pending?: Promise<void>; restart?: boolean; error?: string }
 const installations = new WeakMap<Context, Installation>()
 function installation(ctx: Context): Installation {
-  let value = installations.get(ctx.root)
-  if (!value) installations.set(ctx.root, value = {})
+  // cordis 4.2 (DSH 0.3) replaced `ctx.root` with this symbol; reading the old name there throws.
+  const root = (ctx as unknown as Record<symbol, Context | undefined>)[Symbol.for('cordis.root')] ?? ctx.root
+  let value = installations.get(root)
+  if (!value) installations.set(root, value = {})
   return value
 }
 export function missingChatImportApis(service: unknown): string[] {

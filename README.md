@@ -112,7 +112,7 @@ Now, when you find a local session in the `@` menu, you have two ways to use it:
 
 If an outdated version of `dsh-chat-import` prevents you from using chat import or handoff summaries, you no longer need to update it manually.
 
-Simply click the **upgrade prompt** right inside the menu to update to v0.27.3 or later. If prompted after the upgrade, restart DSH to apply the changes.
+When you choose **Import** for a session in the menu, you are asked to upgrade; confirm to update to v0.27.3 or later. If prompted after the upgrade, restart DSH to apply the changes.
 
 ![Upgrade dsh-chat-import from the menu and view the simulated restart prompt in settings.](./docs/release/0.5.0/demos/chat-import-upgrade.gif)
 
