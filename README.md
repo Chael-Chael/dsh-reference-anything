@@ -29,24 +29,39 @@
 
 </div>
 
-**Reference Anything is an `@` menu plugin for DeepSeek Harness (DSH).** A plan you worked out in Codex, a discussion in ChatGPT, a document on your cloud drive: hand any of them to DSH with `@`, without switching windows to copy and paste.
+**Reference Anything enhances the built-in `@` menu in DeepSeek Harness (DSH).** Install the plugin and type `@` to search and reference [four kinds of content](#sources).
+
+- **Local agent chats** · Past sessions from 38 sources, including Codex, Claude Code, Cursor, and Gemini CLI
+- **Web AI chats** · Conversations from 9 platforms, including ChatGPT, Claude, Gemini, DeepSeek, and Kimi
+- **Cloud files** · Files from connected drives such as Google Drive, OneDrive, Baidu Netdisk, Aliyun Drive, and Quark
+- **DSH content** · Workspace files and folders, past sessions, commands, Skills, and installed plugins
+
+### Should I use this to manage five coding agents at once?
+
+**No.** You should use an ADE ([Orca](https://orca.dev/), [T3 Code](https://t3.codes/), [Paseo](https://paseo.sh/), [Lody](https://lody.ai/), etc.).
+
+But if you just want DSH to see the spec in Google Drive, the plan in ChatGPT, and the Codex thread where the same bug got “fixed” three times…
+
+…and halfway through copying it all over, you think, *“Why the hell am I the API?”*
+
+Yeah. Same. Install this and type `@`.
 
 ## Install
 
-The steps are the same on desktop and web:
+You’ll need DSH `0.2.0-rc.2` or later. The steps are the same on desktop and web. Use both? Install it twice. They keep separate plugins.
 
 1. Open **Plugins** in the sidebar and click **Add plugin**.
 2. Enter `dsh-reference-anything` and click **Install**.
-3. Click **Enable now** when it finishes. If DSH asks for a restart, restart it.
+3. Click **Enable now**. Restart DSH if prompted.
 
-Requires DSH `0.2.0-rc.2` or later. When a new version comes out, update from the plugin's detail page.
+You can update the plugin from its details page.
 
 <details>
-<summary>Other ways to install</summary>
+<summary>Other options · Ask DSH, use the terminal, or visit the plugin market</summary>
 
-**Ask DSH**: in a Standard mode session, say "Install and enable the dsh-reference-anything plugin."
+**Can I just ask DSH to install it?** Yes. In a Standard mode session, say “Install and enable the dsh-reference-anything plugin.”
 
-**Command line**:
+**Prefer the terminal?**
 
 ```sh
 # Web
@@ -56,123 +71,133 @@ dsh plugin --profile web add --allow-build=@jackwener/opencli dsh-reference-anyt
 dsh plugin --profile desktop add --allow-build=@jackwener/opencli dsh-reference-anything
 ```
 
-pnpm 11 blocks install scripts unless you allow them; `--allow-build` permits only the one from OpenCLI, which web chats use.
+pnpm 11 blocks dependency install scripts by default. `--allow-build` allows just the one for OpenCLI, which the plugin uses to read web chats.
 
-**DSH Market**: install from the [community plugin market](https://dshmarket.com/p/Chael-Chael/dsh-reference-anything/).
-
-Desktop and web keep separate plugins, so install it in each one you use.
+You can also install it from the [DSH community plugin market](https://dshmarket.com/p/Chael-Chael/dsh-reference-anything/).
 
 </details>
 
 ## Use
 
-Type `@`, pick an item, press `Enter` to insert it, then write your request:
+Type `@`, select a conversation or file, and press `Enter` to insert the reference. Then ask your question.
 
-> `@Cache strategy design` Check this Codex conversation and tell me whether the plan has been implemented.
+> `@Login bug fix` Before we fix this a fourth time, what did we actually test the first three times?
 
-Add a shortcut after `@` to search one kind of source:
+You can ask DSH to find local agent chats from the same working directory without using `@` first. See [Privacy](#privacy) for details.
+
+### Search by source
+
+Type a shortcut after `@` to narrow your search.
 
 | Type | To find |
 | --- | --- |
 | `@codex:` | Past Codex conversations |
 | `@chatgpt:cache` | ChatGPT conversations about "cache" |
-| `@file:README` | Files and folders in your workspace |
+| `@file:README` | Workspace files and folders matching “README” |
 | `@drive:` | Files on connected cloud drives |
 | `@agent:` / `@chat:` | All local agent chats / all web AI chats |
 
-You can change the shortcuts in Settings. Don't put a space after the colon; a space closes the menu.
+You can change these shortcuts in Settings. Keep the keyword right after the colon. A space closes the menu.
 
-### Pick up an earlier conversation
+### Reference or import a local conversation
 
-Select a local conversation and press `Tab` to import it into DSH and keep chatting. Importing needs [Chat Import](https://github.com/Nwflower/dsh-chat-import) 0.27.3 or a compatible newer version; referencing does not.
+Select a local conversation and press `Enter` to reference it in your current chat. To continue the conversation in DSH, press `Tab` and choose **Import**.
+
+Only imports require [Chat Import](https://github.com/Nwflower/dsh-chat-import) `0.27.3` or a compatible newer version.
 
 ![Press Tab to open the import options and continue a local conversation in DSH; uses mock data](./docs/release/0.5.0/demos/agent-import.gif)
 
-### Browse folders
+### Browse and reference folders
 
-Press `Tab` to open a folder, or `Enter` to reference the whole folder.
+Select a folder and press `Tab` to open it or `Enter` to reference the whole folder.
 
 ![Press Tab in the @ menu to open a subfolder, then Enter to reference it](./docs/release/0.5.0/demos/folders.gif)
 
-### Arrange the menu your way
+### Customize the `@` menu
 
-The settings page is your `@` menu: drag to reorder, click × to remove a group, and set how many rows each group shows.
+In Settings, drag groups to reorder them, click × to hide a group, or change how many rows each group shows.
 
 ![Reorder, remove and restore groups and change the rows per group on the settings page; sample content](./docs/release/0.6.0/demos/settings-menu.gif)
 
 ## Sources
 
-| Source | Includes | Before you start |
+| Source | What you can reference | Setup |
 | --- | --- | --- |
-| Local agent chats | 38 sources, including Claude Code, Codex, Cursor and Gemini CLI | No sign-in; detected automatically |
+| Local agent chats | 38 sources, including Claude Code, Codex, Cursor, and Gemini CLI | Auto-detected. No sign-in. |
 | Web AI chats | ChatGPT, Claude, Gemini, DeepSeek, Grok, Kimi, Qwen, Qianwen, Doubao | [Connect a platform](#connect-web-ai-chats) |
 | Cloud drive files | OneDrive, Aliyun Drive, Baidu Netdisk, Quark, Google Drive and more | [Connect a drive](#connect-a-cloud-drive) |
 | DSH content | Workspace files, past sessions, commands, Skills, installed plugins | Nothing |
 
 <details>
-<summary>All 38 local agent sources</summary>
+<summary>Yes, 38. Here’s the full list.</summary>
 
 Claude Code, Codex, Cursor, Gemini CLI, Antigravity, Reasonix, opencode, mimocode, zcode, Grok Build, OpenClaw, Pi, Hermes, Kimi, Kilo Code, Qoder, ChatGPT exports, WorkBuddy, Qwen Code, Continue, Cline, Goose, DSH 4, Zed, Crush, Teleagent, Trae Work, Vibe, DSH, oh-my-pi, Copilot VS Code, Copilot CLI, Doubao Desktop, CodeBuddy Code, CodeArts, openCoWork, Cherry Studio, and jcode.
 
-- Claude Code and Codex have been checked against real transcripts. Other formats are mainly tested with fixtures and may vary by tool version.
-- Cherry Studio and jcode are off until you turn them on in Settings.
+- We tested Claude Code and Codex with real conversations. For the rest, we mostly used test fixtures. Your tool’s version may make a difference.
+- Cherry Studio and jcode are off by default. Turn them on in Settings if you use them.
 - Doubao Desktop can only reference conversations whose text is cached on your computer.
 
 </details>
 
 ### Connect web AI chats
 
-1. Sign in to the platforms you want in your browser.
-2. Open **Settings → Reference Anything**, click **Connect a platform** in the web chats row, choose a platform, then click **One-click setup**.
-3. Install the browser extension when prompted, return to Settings, click **Recheck setup**, and start a sync.
+1. Sign in to the platform in your browser.
+2. In DSH, open **Settings → Reference Anything**. In the web chats row, click **Connect a platform**.
+3. Pick your platform and click **One-click setup**.
+4. Install the browser extension when prompted. Back in Settings, click **Recheck setup** and start a sync.
 
-Qwen, Qianwen and Doubao also need **Connect account**. It is optional for DeepSeek and Kimi, and lets the plugin read them without a browser open. Qwen and Qianwen currently cover ordinary history only, and Doubao covers its most recent page. If something fails, see the [detailed setup guide](./docs/guide.md#optional-connect-web-ai-chats).
+**Do I need to keep the browser open for DeepSeek or Kimi?** Only if you skip **Connect account**. Once you connect your account, the plugin can read those chats with the browser closed.
+
+Qwen, Qianwen, and Doubao require **Connect account**. Qwen and Qianwen currently cover regular chat history only. Doubao only returns the most recent page.
+
+Stuck? The [setup guide](./docs/guide.md#optional-connect-web-ai-chats) walks through the details.
 
 ### Connect a cloud drive
 
-Click **Connect a drive** in the cloud drive row in Settings. Drives connect through OpenList, and the plugin does not change files in the cloud.
+In Settings, find the cloud drive row and click **Connect a drive**. The plugin connects through OpenList and only reads your files. Once connected, type `@drive:` to browse.
 
 ## Privacy
 
-- **Read-only**: referencing never changes the original conversation or file. Importing is a separate action and asks for confirmation by default.
-- **What can be read**: DSH can only read what you reference with `@`. The exception is local agent conversations from the same working directory, which it can read without an `@`. Turning a source off also blocks older references to it.
-- **What is stored**: for web chats, only titles and other index data are saved by default, and the text is read when needed. You can choose to store the text on your computer too.
-- **Sign-ins**: when you connect an account, the credential goes into your system keyring, never a plaintext file.
+**What does the model see?** DSH sends the content you reference along with your message to the model you’re using.
 
-Referenced content is sent with your message to the model DSH is using.
+**What can DSH read without an `@`?** Only local agent chats from the same working directory. For everything else, the plugin needs you to select the item with `@` first. Turn a source off and the plugin blocks further reads, even through old references.
+
+**Does this change the original?** No. References are read-only. Importing a conversation is a separate action that asks for confirmation by default.
+
+**What gets saved locally?** For web chats, the plugin saves titles and other index data by default and fetches the text when needed. You can opt to store the text locally too. If you connect an account, its credentials go in your system keyring. The plugin never writes them to a plaintext file.
 
 ## More
 
-- [Detailed guide](./docs/guide.md): how each source works, search rules, the model-facing protocol, and storage
+- [How search, storage, and the model’s reference tool work](./docs/guide.md)
 - [v0.6.0 release notes](./docs/release/0.6.0/README.md) · [Full release history](./docs/release/history.md)
-- [Report a bug or share an idea][github-issues-link]
+- [What else should you be able to `@`? Tell us.][github-issues-link]
 
-DSH is still in Beta. Interface changes may affect some features, and the plugin will be updated to match.
+DSH is still in beta. Its APIs can change. If an update breaks something, [open an issue][github-issues-link] with your DSH and plugin versions.
 
 <details>
 <summary>Roadmap</summary>
 
-- [x] Support referencing historical conversations from other local agents
-- [x] Support continuing referenced local-agent sessions (Continue Session)
-- [x] Reference cloud-drive files through OpenList
-- [ ] Manage cloud-drive files inside the plugin (in progress; current access is read-only)
-- [ ] Support more keyword matching rules, including blacklists and whitelists, especially for file search
-- [ ] Support more AI conversation platforms
-- [ ] Provide a quieter AI conversation synchronization mechanism
-- [ ] Support referencing applications or browser windows currently open on the computer
-- [ ] Add cross-source full-text and semantic search with hit snippets and unified ranking (P0)
-- [ ] Reduce setup cost for cross-platform sources with auto-detection, reconnect, account isolation, and sync status (P1)
-- [ ] Support optionally continuing a referenced local-agent task with goals, key files, and unfinished work (P2)
-- [ ] Add provenance, time and scope visibility, sensitive-content filtering, and local-cache cleanup controls (P2)
-- [ ] More ideas are welcome in Issues
+- [x] Reference past conversations from other local agents
+- [x] Import a local conversation and keep chatting in DSH
+- [x] Reference cloud files through OpenList
+- [ ] Manage cloud files in the plugin (in progress, currently read-only)
+- [ ] Give keyword searches more control over what to include or exclude, especially for files
+- [ ] Connect more AI chat platforms
+- [ ] Sync web chats more quietly in the background
+- [ ] Reference an open app or browser window
+- [ ] Search across sources by text or meaning, with matching snippets in one ranked list (P0)
+- [ ] Detect sources, reconnect automatically, keep accounts separate, and show sync status (P1)
+- [ ] Pick up a local agent’s task with the goal, key files, and remaining work already in context (P2)
+- [ ] Show the source, time, and scope of each reference, filter sensitive content, and let you clear the local cache (P2)
+- [ ] Your idea goes here. [Open an issue][github-issues-link].
 
 </details>
 
 ## Credits and license
 
-The local agent scanners and parsers are adapted from [Nwflower/dsh-chat-import](https://github.com/Nwflower/dsh-chat-import) (MIT). File and session references use DSH's official `@deepseek-ai/dsh-file-reference` and `@deepseek-ai/dsh-session-reference`. Web chats connect through [OpenCLI](https://github.com/jackwener/opencli) (Apache-2.0).
+Thanks to [Nwflower/dsh-chat-import](https://github.com/Nwflower/dsh-chat-import) (MIT) for the code we adapted to scan and parse local agent conversations. DSH’s own `@deepseek-ai/dsh-file-reference` and `@deepseek-ai/dsh-session-reference` handle files and sessions. [OpenCLI](https://github.com/jackwener/opencli) (Apache-2.0) connects web chats.
 
-Released under the [MIT License](./LICENSE). Third-party notices are in [NOTICE.md](./NOTICE.md).
+Reference Anything is [MIT licensed](./LICENSE). See [NOTICE.md](./NOTICE.md) for third-party notices.
 
 [repository-link]: https://github.com/Chael-Chael/dsh-reference-anything
 [typescript-link]: https://www.typescriptlang.org/
