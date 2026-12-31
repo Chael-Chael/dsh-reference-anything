@@ -29,7 +29,7 @@
 
 </div>
 
-**Reference Anything is a plugin for DeepSeek Harness (DSH).** Type `@` to search and reference [four kinds of content](#sources) from one menu.
+**Reference Anything enhances the built-in `@` menu in DeepSeek Harness (DSH).** Install the plugin and type `@` to search and reference [four kinds of content](#sources).
 
 - **Local agent chats** · Past sessions from 38 sources, including Codex, Claude Code, Cursor, and Gemini CLI
 - **Web AI chats** · Conversations from 9 platforms, including ChatGPT, Claude, Gemini, DeepSeek, and Kimi

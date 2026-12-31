@@ -29,7 +29,7 @@
 
 </div>
 
-**Reference Anything 是 DeepSeek Harness（DSH）的 `@` 菜单插件。** 输入 `@`，就能搜索和引用[四类内容](#支持的来源)。
+**Reference Anything 增强了 DeepSeek Harness（DSH）原生的 `@` 菜单。** 装上插件后，输入 `@` 就能搜索和引用[四类内容](#支持的来源)。
 
 - **本地 Agent 对话** · Codex、Claude Code、Cursor、Gemini CLI 等 38 种来源的历史会话
 - **网页 AI 对话** · ChatGPT、Claude、Gemini、DeepSeek、Kimi 等 9 个平台的聊天记录
