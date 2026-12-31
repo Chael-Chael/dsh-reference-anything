@@ -29,7 +29,12 @@
 
 </div>
 
-**Reference Anything is a plugin for DeepSeek Harness (DSH).** Type `@` to pull in a Codex or Claude Code session, a web chat, a local file, or a document from your cloud drive.
+**Reference Anything is a plugin for DeepSeek Harness (DSH).** Type `@` to search and reference [four kinds of content](#sources) from one menu.
+
+- **Local agent chats** · Past sessions from 38 sources, including Codex, Claude Code, Cursor, and Gemini CLI
+- **Web AI chats** · Conversations from 9 platforms, including ChatGPT, Claude, Gemini, DeepSeek, and Kimi
+- **Cloud files** · Files from connected drives such as Google Drive, OneDrive, Baidu Netdisk, Aliyun Drive, and Quark
+- **DSH content** · Workspace files and folders, past sessions, commands, Skills, and installed plugins
 
 ### Should I use this to manage five coding agents at once?
 

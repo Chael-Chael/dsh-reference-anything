@@ -29,7 +29,12 @@
 
 </div>
 
-**Reference Anything 是 DeepSeek Harness（DSH）的 `@` 菜单插件。** 敲个 `@`，就能引用 Codex 和 Claude Code 的历史会话、网页 AI 对话、本地文件和网盘文档。
+**Reference Anything 是 DeepSeek Harness（DSH）的 `@` 菜单插件。** 输入 `@`，就能搜索和引用[四类内容](#支持的来源)。
+
+- **本地 Agent 对话** · Codex、Claude Code、Cursor、Gemini CLI 等 38 种来源的历史会话
+- **网页 AI 对话** · ChatGPT、Claude、Gemini、DeepSeek、Kimi 等 9 个平台的聊天记录
+- **网盘文件** · Google Drive、OneDrive、百度网盘、阿里云盘、夸克等已连接网盘里的文件
+- **DSH 内容** · 工作区文件和文件夹、历史会话、命令、Skills 和已安装的插件
 
 ### 我想同时管五个 Agent，该装这个吗？
 
